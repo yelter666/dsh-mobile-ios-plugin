@@ -39,7 +39,21 @@ const WATCHED_SERVICES = [
   // 2026-11-18 会话动作（置顶/归档）：权威集合来自 workspaceRegistry（feed.ts 同源），
   // workspaceController 提供 pinSession/archiveSession 等写动作。
   'workspaceRegistry', 'workspaceController',
+  // 2026-11-27：账号服务也进清单——手机/面板查 /host.services 就能看出
+  // 「服务在不在」，不必再靠猜（此前账号读不到时三处都无证据）。
+  'deepseekAccount',
 ];
+
+/**
+ * 引擎账号源的预热重试窗口（2026-11-27）。
+ *
+ * 服务是异步装载的：插件 apply 完，`deepseekAccount` 可能还没注册，profile 还要等
+ * 引擎进程就绪。窗口按「引擎冷启动 ≤30s」定，累计约 33s；窗口结束仍拿不到就转成
+ * 惰性重拉（见 info()），不会无限重试打 RPC。
+ */
+const ACCOUNT_RETRY_DELAYS = [0, 600, 1800, 4000, 9000, 18000];
+/** 惰性重拉的节流窗口：手机进一次设置页读一次 /host，不必每读一次就打 RPC。 */
+const ACCOUNT_LAZY_RETRY_MS = 15000;
 
 /**
  * cordis 适配器**实际提供**的协议能力（caps 语义与 mock 对齐：客户端据此判 UI）。
@@ -197,7 +211,15 @@ function unwrapEnhancedText(raw) {
   return text;
 }
 
-export function createCordisHost({ ctx, log = () => {}, hostname = displayHostName(), user = undefined } = {}) {
+export function createCordisHost({
+  ctx,
+  log = () => {},
+  hostname = displayHostName(),
+  user = undefined,
+  // 仅测试注入更短的重试窗口（生产用默认值），别在别处传这两个参数。
+  accountRetryDelays = ACCOUNT_RETRY_DELAYS,
+  accountLazyRetryMs = ACCOUNT_LAZY_RETRY_MS,
+} = {}) {
   if (!ctx || (typeof ctx.get !== 'function' && typeof ctx !== 'object')) {
     throw new Error('createCordisHost 需要 cordis 上下文（ctx）');
   }
@@ -262,48 +284,112 @@ export function createCordisHost({ ctx, log = () => {}, hostname = displayHostNa
   const hostUser = resolveUser();
 
   // ── 引擎源（第三数据源）：异步预热 + 事件刷新缓存 ──
+  //
+  // 2026-11-27 修复（真机：连接一切正常，设置页却长期「桌面端账号未登录」）：
+  //   原实现是「apply 时 ctx.get('deepseekAccount') 取一次，取不到就永久放弃」。
+  //   但宿主的服务是异步装载的——插件 apply 那一刻服务往往还没注册，profile
+  //   本身还要等引擎进程就绪（account/getProfile 是 Remote RPC）。只要插件比
+  //   服务先起来，账号就再也读不到，除非恰好发生一次登录态变化把 watchState
+  //   推醒。表现就是「有时好、有时一直不好、重启偶尔恢复」。
+  //   改成三层：
+  //     1. apply 后有界退避重试，覆盖引擎冷启动窗口；
+  //     2. 服务一出现就绑定 watchState，登录/登出/换凭证都能刷新；
+  //     3. 之后 info() 发现缓存仍空、且过了节流窗口，补一次惰性重拉
+  //        （手机每次进设置页都会读 /host，这一条最终让状态自愈）。
+  //   另外：RPC 失败**不再清掉已有缓存**——「拿不到」不等于「没登录」。
   let engineUser;
   let engineAccountWatchAbort = null;
-  const accountReady = (async () => {
-    if (hostUser) return; // 显式配置在场时引擎源不参与，避免两套真相打架
+  let accountServiceRef = null;
+  let accountLastAttemptAt = 0;
+  let accountSettled = Boolean(hostUser);
+  let accountDiagnosis = hostUser ? 'config' : 'pending';
+
+  // account/getProfile 的 client 元数据是 strict 必填（version/locale/timezoneOffsetSeconds）
+  const accountClientMeta = {
+    version: PLUGIN_VERSION,
+    locale: 'zh-CN',
+    timezoneOffsetSeconds: -new Date().getTimezoneOffset() * 60,
+  };
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  /** 取引擎账号服务（取到即绑定 watchState）；确实没有则返回 null。 */
+  function accountService() {
+    if (accountServiceRef) return accountServiceRef;
     let svc = null;
     try {
       if (typeof ctx.get === 'function') svc = ctx.get('deepseekAccount');
     } catch { /* 服务不存在：引擎源不可用 */ }
     if (!svc) { try { svc = ctx.deepseekAccount; } catch { /* 受控代理读取失败 */ } }
-    if (!svc || typeof svc.getProfile !== 'function') return;
-    // account/getProfile 的 client 元数据是 strict 必填（version/locale/timezoneOffsetSeconds）
-    const clientMeta = {
-      version: PLUGIN_VERSION,
-      locale: 'zh-CN',
-      timezoneOffsetSeconds: -new Date().getTimezoneOffset() * 60,
-    };
-    const refresh = async () => {
-      try {
-        const r = await svc.getProfile(clientMeta);
-        engineUser = r && r.status === 'ready' ? normalizeUser(r.value) : undefined;
-      } catch { engineUser = undefined; }
-    };
-    await refresh();
-    if (typeof svc.watchState !== 'function') return;
+    if (!svc || typeof svc.getProfile !== 'function') {
+      // 只在还没绑定过时留诊断，别把「已就绪」覆盖成「服务缺失」。
+      if (!engineUser) accountDiagnosis = 'service-missing';
+      return null;
+    }
+    accountServiceRef = svc;
+    bindAccountWatch(svc);
+    return svc;
+  }
+
+  /** 拉一次 profile 写缓存。返回是否拿到了可展示的账号。 */
+  async function pullEngineProfile() {
+    const svc = accountService();
+    accountLastAttemptAt = Date.now();
+    if (!svc) return false;
+    try {
+      const r = await svc.getProfile(accountClientMeta);
+      if (r && r.status === 'ready') {
+        const u = normalizeUser(r.value);
+        if (u) { engineUser = u; accountDiagnosis = 'ready'; return true; }
+        accountDiagnosis = 'empty-profile';
+        return false;
+      }
+      // null = 未登录；{status:'failed'} = 平台侧查询失败（不覆盖已有缓存）。
+      engineUser = undefined;
+      accountDiagnosis = r && r.status ? `status:${r.status}` : 'signed-out';
+      return false;
+    } catch (err) {
+      accountDiagnosis = `rpc-failed:${err?.code ?? err?.message ?? 'unknown'}`;
+      return false;
+    }
+  }
+
+  /** 订阅登录态变化：signed-out 清缓存，其余（登录 / 凭证轮换）重拉 profile。 */
+  function bindAccountWatch(svc) {
+    if (engineAccountWatchAbort || typeof svc.watchState !== 'function') return;
     try {
       engineAccountWatchAbort = new AbortController();
       const stream = svc.watchState(engineAccountWatchAbort.signal);
-      if (stream && typeof stream[Symbol.asyncIterator] === 'function') {
-        void (async () => {
-          try {
-            for await (const upd of stream) {
-              if (engineAccountWatchAbort?.signal.aborted) break;
-              // signed-out 清缓存；credential-stored（登录成功/凭证轮换）重拉 profile
-              if (upd?.state?.status === 'signed-out') engineUser = undefined;
-              else await refresh();
-            }
-          } catch { /* 流断开：保留最后缓存；插件重启自然恢复，不做重连循环 */ }
-        })();
-      } else {
+      if (!stream || typeof stream[Symbol.asyncIterator] !== 'function') {
         engineAccountWatchAbort = null;
+        return;
       }
+      void (async () => {
+        try {
+          for await (const upd of stream) {
+            if (engineAccountWatchAbort?.signal.aborted) break;
+            if (upd?.state?.status === 'signed-out') {
+              engineUser = undefined;
+              accountDiagnosis = 'signed-out';
+            } else {
+              await pullEngineProfile();
+            }
+          }
+        } catch { /* 流断开：保留最后缓存；下次 info() 惰性重拉自愈 */ }
+      })();
     } catch { /* watch 不可用不影响缓存 */ }
+  }
+
+  const accountReady = (async () => {
+    if (hostUser) return; // 显式配置在场时引擎源不参与，避免两套真相打架
+    for (const delay of accountRetryDelays) {
+      if (delay > 0) await sleep(delay);
+      if (await pullEngineProfile()) break;
+      // 明确「未登录」不必再等：登录那一刻 watchState 会叫醒我们。
+      if (accountDiagnosis === 'signed-out') break;
+    }
+    accountSettled = true;
+    // 一行诊断：出问题时日志里能直接分辨「服务没出现」还是「RPC 失败」。
+    if (accountDiagnosis !== 'ready') log(`账号源未就绪：${accountDiagnosis}`);
   })();
 
   /** 解析宿主服务：cordis 服务在子上下文上向上解析；取不到显式 4021。 */
@@ -959,6 +1045,12 @@ export function createCordisHost({ ctx, log = () => {}, hostname = displayHostNa
     kind: 'cordis',
 
     info() {
+      // 账号缓存为空且过了节流窗口：补一次惰性重拉（服务晚到 / 引擎中途重启都靠它自愈）。
+      // 只在首轮预热结束后触发，避免与 bootstrap 撞车；fire-and-forget，info() 仍同步返回。
+      if (!hostUser && !engineUser && accountSettled
+        && Date.now() - accountLastAttemptAt > accountLazyRetryMs) {
+        void pullEngineProfile();
+      }
       // caps = 协议能力（与 mock 同语义，客户端判 UI 用）；
       // services = 宿主服务可见性证据（X2 运行时快照，诊断用）。
       const services = WATCHED_SERVICES.filter((n) => {

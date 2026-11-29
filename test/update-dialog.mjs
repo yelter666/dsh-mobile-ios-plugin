@@ -494,7 +494,7 @@ console.log('\n按钮接线（授权 / 重新检测）：\n');
     if (String(url).includes('/desktop/summary')) {
       return jsonOk({
         ok: true, version: '0.2.19', hostName: 'Mac mini M4', adapter: 'cordis',
-        pairing: { maxDevices: 5, onlineDevices: 0, activeDevices: 0 },
+        pairing: { maxDevices: 2, onlineDevices: 0, activeDevices: 0 },
         tunnel: {
           mode: 'named', provisioned: false, state: 'stopped', executable: 'found',
           credentials: { state: 'zone-missing', blocking: true, hint: '当前登录的账号里看不到这个域名' },

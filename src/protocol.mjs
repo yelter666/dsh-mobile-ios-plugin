@@ -25,6 +25,12 @@ export const ERRORS = {
   4011: { message: '任务不存在', http: 404, retry: false, action: 'interrupted' },
   4021: { message: '当前主机不支持该方法', http: 501, retry: false, action: 'hideControl' },
   4029: { message: '操作过于频繁', http: 429, retry: true, action: 'backoff' },
+  // 订阅（2026-11-25）：远程通道需要 Pro。402 而不是 403 —— 这不是"你没权限"，
+  // 是"这笔要付费"。客户端据此弹 Paywall，绝不显示成"连不上"。
+  4030: { message: '远程连接需要 DSH Pro', http: 402, retry: false, action: 'showPaywall' },
+  // 交易凭据验不过（链不对 / 签名不对 / 环境不对）：让客户端重新取一次 JWS 再送，
+  // 不要自动重试——重试同一个坏凭据永远不会成功。
+  4031: { message: '订阅凭据无法验证，请重新同步', http: 400, retry: false, action: 'reSync' },
   4400: { message: '请求参数不合法', http: 400, retry: false, action: 'fixRequest' },
   4404: { message: '接口不存在', http: 404, retry: false, action: 'fixRequest' },
   4500: { message: '主机内部错误', http: 500, retry: true, action: 'backoff' },

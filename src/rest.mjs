@@ -48,6 +48,23 @@ const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
  */
 const EDGE_HEADERS = ['cf-connecting-ip', 'cf-ray', 'cf-visitor', 'cf-ipcountry'];
 
+/**
+ * 远程未订阅也必须可达的路径。
+ *
+ * 它们要么是"进入 App 的前置步骤"（配对兑换、WS 票据、能力协商），
+ * 要么是"弹订阅页所必需"（health 判可达、entitlement 读权益本身）。
+ * 把这些也拦掉，用户会看到一个连 Paywall 都弹不出来的死界面。
+ */
+const REMOTE_GATE_EXEMPT = [
+  /^\/mobile\/v1\/health$/,
+  /^\/mobile\/v1\/host$/,
+  /^\/mobile\/v1\/meta\/contract$/,
+  /^\/mobile\/v1\/pairing\/redeem$/,
+  /^\/mobile\/v1\/ws-ticket$/,
+  /^\/mobile\/v1\/entitlement$/,
+  /^\/mobile\/v1\/entitlement\/clear$/,
+];
+
 function isLoopbackRequest(req) {
   if (!LOOPBACK.has(req.socket.remoteAddress)) return false;
   return !EDGE_HEADERS.some((name) => req.headers[name] !== undefined);
@@ -249,6 +266,27 @@ export function createRestRouter({ core, pairing, host, tickets, config = {}, lo
     if (!raw) throw fail(4001);
     return pairing.verify(String(raw).replace(/^Bearer\s+/i, ''));
   };
+
+  /**
+   * 尽力认出这台请求的设备，**绝不抛**。
+   *
+   * 远程门跑在路由之前（那时还没 auth），而开发机白名单需要设备身份；
+   * 没有令牌 / 令牌过期 / 被撤销，都只意味着「这台设备没有豁免」，
+   * 不能因此变成 500 或 4001——否则没带令牌的探测请求会把门禁判成内错。
+   */
+  const tryDevice = (req) => {
+    const raw = String(req.headers.authorization || '');
+    if (!/^Bearer\s+/i.test(raw)) return null;
+    try { return pairing.verify(raw.replace(/^Bearer\s+/i, '')); } catch { return null; }
+  };
+
+  /**
+   * 这条请求是「经隧道从公网进来的」吗？
+   *
+   * cloudflared 就跑在本机，远程请求的 socket 同样是 127.0.0.1——只能看边缘头。
+   * 判据与 isLoopbackRequest 同源，这里要的是它的反面。
+   */
+  const isRemoteRequest = (req) => EDGE_HEADERS.some((name) => req.headers[name] !== undefined);
 
   /**
    * 隧道状态 = 进程态 + 开通态。两者必须一起看：
@@ -478,6 +516,53 @@ export function createRestRouter({ core, pairing, host, tickets, config = {}, lo
       serverTime: clock().toISOString(),
       addrs: config.addrs || { lan: null, tunnel: null },
     });
+  });
+
+  /**
+   * 订阅权益（2026-11-25）。
+   *
+   * 手机把 StoreKit 2 的交易 JWS 交上来，网关离线验签后自己记账；之后每次请求
+   * 都按网关手里的结论判定（见 entitlement.mjs）。**远程/局域网 都要能读**：
+   * 远程未订阅时，这条路由本身就是 App 弹 Paywall 的依据，所以它在豁免名单里。
+   */
+  const entitlementView = (req) => {
+    const device = tryDevice(req);
+    const snap = config.entitlement?.snapshot?.(device) ?? { tier: 'free', status: 'none', remoteAllowed: false };
+    const remote = isRemoteRequest(req);
+    const gate = String(config.remoteGate || 'off');
+    return {
+      ...snap,
+      remote: {
+        request: remote ? 'remote' : 'lan',
+        gate,
+        // 局域网永远放行：订阅不能把已经装好插件的用户锁在自家 Wi-Fi 门外
+        allowed: !remote || gate !== 'enforce' || snap.remoteAllowed === true,
+      },
+    };
+  };
+
+  route('GET', /^\/mobile\/v1\/entitlement$/, async (ctx) => {
+    auth(ctx.req);
+    return send(ctx.res, 200, entitlementView(ctx.req));
+  });
+
+  route('POST', /^\/mobile\/v1\/entitlement$/, async (ctx) => {
+    auth(ctx.req);
+    if (!config.entitlement) throw fail(4021, '当前主机版本不支持订阅权益');
+    const body = await readJson(ctx.req);
+    if (!body?.jws) throw fail(4400, '缺少 jws（请传 StoreKit 交易的 jwsRepresentation）');
+    // 宽限期只有客户端知道（Product.SubscriptionInfo.Status），网关只接受"声明"，
+    // 上限由网关的 graceDays 兜住——客户端说多久都不作数。
+    const renewalState = body.renewalState === 'grace' ? 'grace' : 'active';
+    config.entitlement.ingest(String(body.jws), { renewalState });
+    return send(ctx.res, 200, entitlementView(ctx.req));
+  });
+
+  route('POST', /^\/mobile\/v1\/entitlement\/clear$/, async (ctx) => {
+    auth(ctx.req);
+    if (!config.entitlement) throw fail(4021, '当前主机版本不支持订阅权益');
+    config.entitlement.clear();
+    return send(ctx.res, 200, entitlementView(ctx.req));
   });
 
   route('GET', /^\/mobile\/v1\/diag$/, async (ctx) => {
@@ -1100,6 +1185,14 @@ export function createRestRouter({ core, pairing, host, tickets, config = {}, lo
       if (req.method === 'OPTIONS' && DESKTOP_CORS_PATHS.some((p) => p.test(url.pathname))) {
         res.writeHead(204, { ...DESKTOP_CORS, 'Access-Control-Max-Age': '600' });
         return res.end();
+      }
+      // 远程门（2026-11-25）：只有「经 Cloudflare 边缘进来」且主机开了 enforce 时才拦。
+      // 判定用网关自己的权益结论，不看客户端自述；局域网路径永远放行（fail-open）。
+      if (String(config.remoteGate || 'off') === 'enforce'
+        && isRemoteRequest(req)
+        && !REMOTE_GATE_EXEMPT.some((p) => p.test(url.pathname))) {
+        const snap = config.entitlement?.snapshot?.(tryDevice(req));
+        if (!snap?.remoteAllowed) throw fail(4030);
       }
       for (const r of routes) {
         if (r.method !== req.method) continue;

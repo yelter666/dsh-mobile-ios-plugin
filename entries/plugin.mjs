@@ -13,6 +13,7 @@ import { createMockHost } from '../src/adapter/mock-host.mjs';
 import { createMuxHost } from '../src/adapter/mux-host.mjs';
 import { createCordisHost } from '../src/adapter/cordis-host.mjs';
 import { resolveProvisioner, defaultTunnelStateFile } from '../src/provision-select.mjs';
+import { createDevDeviceSource } from '../src/dev-devices.mjs';
 import { DISTRIBUTION_TUNNEL } from '../src/distribution-config.mjs';
 import { PLUGIN_VERSION } from '../src/version.mjs';
 
@@ -151,6 +152,23 @@ export function apply(ctx = {}, config = {}) {
       pairingFile: config.pairingFile
         || process.env.DSH_MOBILE_PAIRING_FILE
         || path.join(os.homedir(), '.dsh', 'mobile-access', 'dsh-mobile-ios-devices.json'),
+      // 订阅权益（2026-11-25）：与设备注册表同目录落盘。
+      // 远程门默认 off —— 旧客户端不认识 4030，先灰度；正式售卖时用
+      // config.remoteGate / DSH_REMOTE_GATE=enforce 打开。
+      entitlementFile: config.entitlementFile
+        || process.env.DSH_ENTITLEMENT_FILE
+        || path.join(os.homedir(), '.dsh', 'mobile-access', 'entitlement.json'),
+      remoteGate: config.remoteGate || process.env.DSH_REMOTE_GATE || 'off',
+      // 开发机白名单：本机文件（改完 2 秒内生效）→ env → config，任一命中即按永久版放行。
+      // 只影响「这台机器自己的设备」，不写账、不进快照缓存；仓库里不写任何人的设备号。
+      devDevices: createDevDeviceSource({
+        file: config.devDevicesFile
+          || process.env.DSH_DEV_DEVICES_FILE
+          || path.join(os.homedir(), '.dsh', 'mobile-access', 'dev-devices.json'),
+        extra: Array.isArray(config.devDevices) ? config.devDevices : [],
+        log,
+      }),
+      graceDays: Number(config.graceDays || process.env.DSH_GRACE_DAYS || 16),
       // 插件形态默认开隧道自动重拉（sidecar/dev 形态不开，避免测试时空转）
       tunnelAutoRestart: config.autoRestart !== undefined ? Boolean(config.autoRestart) : true,
       // 隧道可执行文件发现链（见 resolveCloudflared）；显式 config.tunnelBin 优先

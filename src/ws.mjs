@@ -120,6 +120,19 @@ export class TicketStore {
     if (rec.expiresAt <= this.now()) return null;
     return rec;
   }
+  /**
+   * 只读，不消费。
+   *
+   * 远程门要在「票据被消费之前」判一次（订阅拦截不该把用户的票据烧掉），
+   * 而豁免判定需要票据里的 deviceId。给门禁一个只读视图，真正的
+   * consume 仍然只发生在握手成功的那一步。
+   */
+  peek(ticket) {
+    const rec = this.map.get(ticket);
+    if (!rec) return null;
+    if (rec.expiresAt <= this.now()) return null;
+    return rec;
+  }
   get size() {
     return this.map.size;
   }
@@ -132,7 +145,7 @@ function parseSubprotocols(header = '') {
     .filter(Boolean);
 }
 
-export function attachWebSocket(server, { core, pairing, tickets, log = () => {}, hostAllow = () => true }) {
+export function attachWebSocket(server, { core, pairing, tickets, log = () => {}, hostAllow = () => true, gateRemote = null }) {
   const connections = new Set();
   let handshakes = 0;
   let rejects = 0;
@@ -141,8 +154,12 @@ export function attachWebSocket(server, { core, pairing, tickets, log = () => {}
     const deny = (status, code, message) => {
       rejects += 1;
       const body = JSON.stringify({ code, message });
+      const phrase = status === 401 ? 'Unauthorized'
+        : status === 403 ? 'Forbidden'
+          : status === 402 ? 'Payment Required'
+            : 'Bad Request';
       socket.write(
-        `HTTP/1.1 ${status} ${status === 401 ? 'Unauthorized' : status === 403 ? 'Forbidden' : 'Bad Request'}\r\n` +
+        `HTTP/1.1 ${status} ${phrase}\r\n` +
           'Content-Type: application/json; charset=utf-8\r\n' +
           `Content-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`
       );
@@ -156,6 +173,10 @@ export function attachWebSocket(server, { core, pairing, tickets, log = () => {}
     if (url.pathname !== '/ws/mobile') return deny(400, 4404, '未知的 WS 路径');
 
     if (!hostAllow(req.headers.host)) return deny(403, 4003, '这台主机不信任当前地址');
+
+    // 远程门（订阅）：升级请求也过同一道判据，否则 REST 拦住了、WS 照样能收发指令。
+    const blocked = gateRemote ? gateRemote(req) : null;
+    if (blocked) return deny(blocked.status, blocked.code, blocked.message);
 
     const protos = parseSubprotocols(req.headers['sec-websocket-protocol']);
     const ticketItem = protos.find((p) => p.startsWith('ticket.'));

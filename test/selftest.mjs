@@ -47,7 +47,7 @@ check('summary 带 lan 字段（与监听面一致）', summary.body?.lan === ad
   || (summary.body?.lan === null && addr.lan === null), `${summary.body?.lan} vs ${addr.lan}`);
 check('summary 含展示字段且无敏感字段', summary.body?.adapter === 'mock'
   && typeof summary.body?.pairing?.activeDevices === 'number'
-  && summary.body?.pairing?.maxDevices === 5
+  && summary.body?.pairing?.maxDevices === 2
   && Array.isArray(summary.body?.pairing?.devices)
   && summary.body?.tunnel?.state !== undefined
   && !('token' in summary.body) && !('credentials' in summary.body), JSON.stringify(summary.body));

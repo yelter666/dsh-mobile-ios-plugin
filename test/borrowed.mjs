@@ -191,27 +191,25 @@ console.log('\n▶ 借鉴（2026-11-18 面板 60 台事故）：installId 去重
   catch (err) { check('旧凭证被覆盖后失效（4001）', err.code === 4001, `code=${err.code}`); }
   check('新凭证可用', svc.verify(second.deviceToken).deviceId === second.deviceId);
 
-  // 上限 5 台：第 6 台挤掉最旧的，被挤手机下次请求收到 4009 重新配对
+  // 上限 2 台（2026-11-26 收敛）：第 3 台挤掉最旧的，被挤手机下次请求收到 4009 重新配对
   const tokens = { ins_dup: second.deviceToken };
-  for (let i = 2; i <= 5; i += 1) {
-    tokens[`ins_${i}`] = pair(`ins_${i}`, `手机${i}`).deviceToken;
-  }
-  check('满 5 台', svc.stats().activeDevices === 5, JSON.stringify(svc.stats()));
-  pair('ins_6', '手机6');
-  check('第 6 台入表后仍 5 台活跃', svc.stats().activeDevices === 5, JSON.stringify(svc.stats()));
+  tokens.ins_2 = pair('ins_2', '手机2').deviceToken;
+  check('满 2 台', svc.stats().activeDevices === 2, JSON.stringify(svc.stats()));
+  pair('ins_3', '手机3');
+  check('第 3 台入表后仍 2 台活跃', svc.stats().activeDevices === 2, JSON.stringify(svc.stats()));
   try { svc.verify(tokens.ins_dup); check('最旧设备被挤掉', false, 'ins_dup 的 token 仍有效'); }
   catch (err) { check('最旧设备被挤掉（4009）', err.code === 4009, `code=${err.code}`); }
-  check('其余设备不受影响', svc.verify(tokens.ins_2).deviceName === '反复重装的手机' || svc.verify(tokens.ins_2).deviceName === '手机2');
-  check('撤销记录保留做 audit', svc.devices.size >= 6, String(svc.devices.size));
+  check('其余设备不受影响', svc.verify(tokens.ins_2).deviceName === '手机2');
+  check('撤销记录保留做 audit', svc.devices.size >= 3, String(svc.devices.size));
 
   // 面板设备清单：真实活跃设备 + 展示名，绝不带凭证哈希 / installId
   const listed = svc.listDevices();
-  check('设备清单只列活跃设备', listed.length === 5, JSON.stringify(listed.map((d) => d.deviceName)));
+  check('设备清单只列活跃设备', listed.length === 2, JSON.stringify(listed.map((d) => d.deviceName)));
   check('设备清单带可读名称', listed.some((d) => d.deviceName.includes('手机')),
         JSON.stringify(listed.map((d) => d.deviceName)));
   check('设备清单不泄露凭证哈希', listed.every((d) => !('deviceTokenHash' in d) && !('installId' in d)),
         JSON.stringify(listed[0]));
-  check('上限常量可从服务读取', svc.maxDevices === 5, String(svc.maxDevices));
+  check('上限常量可从服务读取', svc.maxDevices === 2, String(svc.maxDevices));
 
   // 单台下线：只影响目标设备，其他凭证仍可用
   const targetId = listed[0].deviceId;

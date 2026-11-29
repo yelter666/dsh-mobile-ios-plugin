@@ -9,6 +9,7 @@ import { GatewayCore } from './gateway.mjs';
 import { PairingService } from './pairing.mjs';
 import { TicketStore, attachWebSocket } from './ws.mjs';
 import { createRestRouter } from './rest.mjs';
+import { createEntitlement } from './entitlement.mjs';
 import { TunnelManager } from './tunnel.mjs';
 
 const PORT_FALLBACK = 8;
@@ -95,12 +96,24 @@ export async function createGateway({
   loginManager = null,
   // 系统剪贴板写入实现（测试注入；生产用 pbcopy/clip 真跑）
   clipboardImpl = null,
+  // 订阅权益落盘路径（null = 纯内存；插件入口传 ~/.dsh/mobile-access/entitlement.json）。
+  // 测试绝不能默认写用户 home：gateway 默认内存态，只有生产入口才给文件。
+  entitlementFile = null,
+  // 权益内核注入（测试造真证书链时用；生产不传，走默认实现）
+  entitlement = null,
+  // 远程门：'off' 不拦（默认，免得旧客户端突然连不上）；'enforce' 远程必须有 Pro。
+  remoteGate = 'off',
+  // 开发机白名单（deviceId / installId）：命中时本机按永久版放行远程，
+  // 不落盘、不记账、不影响其它设备。空数组 = 功能未启用。
+  devDevices = [],
+  // 宽限期上限（天）。App Store Connect 侧设 16 天，这里必须 ≥ 它，否则会提前断供。
+  graceDays = 16,
 } = {}) {
   if (!host) throw new Error('createGateway 需要 host 适配器');
 
   // 网关自身提供的能力（与宿主能力合并后对外声明）：
   // 只加"客户端需要据此决定走哪条路"的项，不虚报业务能力。
-  const GATEWAY_CAPS = ['ws.ticket'];
+  const GATEWAY_CAPS = ['ws.ticket', 'entitlement'];
   // info() 绝不抛：宿主未就绪时给"降级但可诊断"的答案，
   // 否则网关会连启动都失败，用户在手机上只会看到"连不上"而不知道原因。
   const hostView = Object.create(host, {
@@ -167,10 +180,18 @@ export async function createGateway({
     return { provisionerKind: provisioner?.kind ?? null, mode: config.tunnel.mode };
   };
 
+  // 权益内核：Apple 交易是唯一事实源，网关自己记账（见 entitlement.mjs 顶部）。
+  // 注入优先（测试造真证书链）；默认实现只看选项，不偷偷读用户 home。
+  const entitlementStore = entitlement || createEntitlement({ file: entitlementFile, graceDays, log, devDevices });
+
   const config = {
     dev,
     addrs,
     adapterKind: host.kind,
+    // 权益内核是网关唯一可信的订阅判定源；remoteGate 决定此刻要不要拦远程
+    entitlement: entitlementStore,
+    remoteGate,
+    graceDays,
     wsStats: () => ws.stats(),
     dropAll: () => ws.dropAll?.() ?? 0,
     tunnel,
@@ -211,7 +232,40 @@ export async function createGateway({
   });
   server.keepAliveTimeout = 15_000;
 
-  const ws = attachWebSocket(server, { core, pairing, tickets, log, hostAllow });
+  // 远程门在 WS 侧的同一条判定：REST 拦住了、WS 却放行，等于把绕过路径留在原地
+  // （WS 帧里能发指令）。判据与 rest.mjs 完全一致：只看边缘头，不看客户端自述。
+  //
+  // 设备身份也要在门禁阶段拿得到：开发机白名单是按设备认的。票据用 `peek`
+  // 只读不消费——被拦下的连接不该顺手把用户的一次性票据烧掉。
+  const resolveUpgradeDevice = (req) => {
+    try {
+      const protos = String(req.headers['sec-websocket-protocol'] || '')
+        .split(',').map((s) => s.trim()).filter(Boolean);
+      const ticketItem = protos.find((p) => p.startsWith('ticket.'));
+      const headerAuth = String(req.headers.authorization || '');
+      const raw = ticketItem
+        ? ticketItem.slice('ticket.'.length)
+        : (/^ticket\s+/i.test(headerAuth) ? headerAuth.replace(/^ticket\s+/i, '') : null);
+      if (raw !== null) {
+        const rec = tickets.peek(raw);
+        return rec ? (pairing.byDeviceId.get(rec.deviceId) || null) : null;
+      }
+      if (headerAuth) return pairing.verify(headerAuth.replace(/^Bearer\s+/i, ''));
+    } catch { /* 认不出设备 = 没有豁免，交给下面的快照判 */ }
+    return null;
+  };
+
+  const gateRemoteUpgrade = (req) => {
+    if (String(remoteGate || 'off') !== 'enforce') return null;
+    const edge = ['cf-connecting-ip', 'cf-ray', 'cf-visitor', 'cf-ipcountry']
+      .some((h) => req.headers[h] !== undefined);
+    if (!edge) return null;
+    return entitlementStore.snapshot(resolveUpgradeDevice(req)).remoteAllowed
+      ? null
+      : { status: 402, code: 4030, message: '远程连接需要 DSH Pro' };
+  };
+
+  const ws = attachWebSocket(server, { core, pairing, tickets, log, hostAllow, gateRemote: gateRemoteUpgrade });
 
   let listening = null;
 

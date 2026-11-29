@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createGateway } from '../src/server.mjs';
 import { resolveProvisioner } from '../src/provision-select.mjs';
+import { createDevDeviceSource } from '../src/dev-devices.mjs';
 import { createMockHost } from '../src/adapter/mock-host.mjs';
 import { createMuxHost } from '../src/adapter/mux-host.mjs';
 
@@ -63,6 +64,13 @@ const gw = await createGateway({
   // 找不到时隧道接口返回 4021，不影响网关其余功能。
   tunnelExecutable: args['tunnel-bin'] || 'auto',
   tunnelProvisioner: provisioner,
+  // 开发机白名单：sidecar 不默认读用户 home（会污染真机配置），
+  // 只认 --dev-devices-file / env，测试自己造临时文件。
+  devDevices: createDevDeviceSource({
+    file: args['dev-devices-file'] || process.env.DSH_DEV_DEVICES_FILE || null,
+    log,
+  }),
+  remoteGate: args['remote-gate'] || process.env.DSH_REMOTE_GATE || 'off',
   // 登录授权拿到 cert.pem 后运行时重判（与 plugin 入口同一约定）
   rebuildProvisioner: () => resolveProvisioner({
     tunnelCfg: {

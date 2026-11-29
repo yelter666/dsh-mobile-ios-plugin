@@ -76,6 +76,19 @@ async function waitFor(cond, timeoutMs = 2000) {
   return false;
 }
 {
+  // 生产默认窗口约 33 秒（ACCOUNT_RETRY_DELAYS）；测试注入毫秒级窗口。
+  // 两种写法都收：makeHost(ctx) 与 makeHost({ ctx, user })。
+  function makeHost(arg, extra = {}) {
+    const wrapped = arg && typeof arg === 'object' && typeof arg.get !== 'function' && 'ctx' in arg;
+    const ctx = wrapped ? arg.ctx : arg;
+    return createCordisHost({
+      accountRetryDelays: [0, 10, 20],
+      ...(wrapped ? arg : {}),
+      ctx,
+      ...extra,
+    });
+  }
+
   function fakeAccountSvc({ profile, updates = [], failFirst = false } = {}) {
     let calls = 0;
     return {
@@ -93,7 +106,7 @@ async function waitFor(cond, timeoutMs = 2000) {
 
   // e1. 登录态：预热后 info 带出（明文 contact 脱敏；id/avatarUrl 为空不出）
   const svc1 = fakeAccountSvc({ profile: readyProfile });
-  const h1 = createCordisHost({ ctx: { get: (n) => (n === 'deepseekAccount' ? svc1 : undefined) } });
+  const h1 = makeHost({ ctx: { get: (n) => (n === 'deepseekAccount' ? svc1 : undefined) } });
   await h1.whenAccountReady();
   const i1 = h1.info();
   check('引擎 getProfile 缓存生效（name→nickname）', i1.user?.nickname === '大葉', JSON.stringify(i1.user));
@@ -104,12 +117,12 @@ async function waitFor(cond, timeoutMs = 2000) {
   check('缓存后不再打 RPC（info 同步读缓存）', svc1.getProfileCalls() === 1, String(svc1.getProfileCalls()));
 
   // e2. 未登录（null）→ 无字段
-  const h2 = createCordisHost({ ctx: { get: (n) => (n === 'deepseekAccount' ? fakeAccountSvc({ profile: null }) : undefined) } });
+  const h2 = makeHost({ get: (n) => (n === 'deepseekAccount' ? fakeAccountSvc({ profile: null }) : undefined) });
   await h2.whenAccountReady();
   check('引擎未登录 → 不发 user', !('user' in h2.info()));
 
   // e3. failed → 无字段，不崩
-  const h3 = createCordisHost({ ctx: { get: (n) => (n === 'deepseekAccount' ? fakeAccountSvc({ profile: { status: 'failed' } }) : undefined) } });
+  const h3 = makeHost({ get: (n) => (n === 'deepseekAccount' ? fakeAccountSvc({ profile: { status: 'failed' } }) : undefined) });
   await h3.whenAccountReady();
   check('引擎查询 failed → 不发 user', !('user' in h3.info()));
 
@@ -125,7 +138,7 @@ async function waitFor(cond, timeoutMs = 2000) {
       yield { type: 'credentials-changed', state: { status: 'credential-stored', links: {}, attempt: null } };
     },
   };
-  const h4 = createCordisHost({ ctx: { get: (n) => (n === 'deepseekAccount' ? svc4 : undefined) } });
+  const h4 = makeHost({ ctx: { get: (n) => (n === 'deepseekAccount' ? svc4 : undefined) } });
   await h4.whenAccountReady();
   // 流事件后台消费：snapshot(signed-out) 清缓存 → credentials-changed 重拉「新名」
   const refreshed = await waitFor(() => h4.info().user?.nickname === '新名');
@@ -136,26 +149,88 @@ async function waitFor(cond, timeoutMs = 2000) {
     async getProfile() { return { status: 'ready', value: { id: 'u_b', name: '在线' } }; },
     async *watchState(_signal) { yield { type: 'credentials-changed', state: { status: 'signed-out', links: {}, attempt: null } }; },
   };
-  const h5 = createCordisHost({ ctx: { get: (n) => (n === 'deepseekAccount' ? svc5 : undefined) } });
+  const h5 = makeHost({ ctx: { get: (n) => (n === 'deepseekAccount' ? svc5 : undefined) } });
   await h5.whenAccountReady();
   const cleared = await waitFor(() => !('user' in h5.info()));
   check('watchState 登出事件 → 清缓存不发 user', cleared);
 
   // e6. config 显式在场时引擎源不参与（避免两套真相）
   const svc6 = fakeAccountSvc({ profile: readyProfile });
-  const h6 = createCordisHost({ ctx: { get: (n) => (n === 'deepseekAccount' ? svc6 : undefined) }, user: { nickname: '配置优先' } });
+  const h6 = makeHost({ ctx: { get: (n) => (n === 'deepseekAccount' ? svc6 : undefined) }, user: { nickname: '配置优先' } });
   await h6.whenAccountReady();
   check('config 显式在场 → 引擎源不参与', h6.info().user?.nickname === '配置优先' && svc6.getProfileCalls() === 0, String(svc6.getProfileCalls()));
 
   // e7. getProfile 抛异常 → 不崩、无字段
-  const h7 = createCordisHost({ ctx: { get: (n) => (n === 'deepseekAccount' ? { async getProfile() { throw new Error('boom'); } } : undefined) } });
+  const h7 = makeHost({ get: (n) => (n === 'deepseekAccount' ? { async getProfile() { throw new Error('boom'); } } : undefined) });
   await h7.whenAccountReady();
   check('引擎 RPC 抛错 → 不崩、不发 user', !('user' in h7.info()));
 
   // e8. 宿主无 deepseekAccount 服务 → 引擎源静默不可用
-  const h8 = createCordisHost({ ctx: { get: () => undefined } });
+  const h8 = makeHost({ get: () => undefined });
   await h8.whenAccountReady();
   check('无引擎服务 → 引擎源静默跳过', !('user' in h8.info()));
+// e9. 2026-11-27 回归：服务晚于插件注册（真机「一直是未登录」的根因）
+  //     ctx.get 前两次拿不到，第三次才有——原实现此时已永久放弃。
+  {
+    let calls = 0;
+    const svc9 = fakeAccountSvc({ profile: readyProfile });
+    const ctx9 = {
+      get(n) {
+        if (n !== 'deepseekAccount') return undefined;
+        calls += 1;
+        return calls >= 3 ? svc9 : undefined;
+      },
+    };
+    const h9 = makeHost(ctx9);
+    await h9.whenAccountReady();
+    check('服务晚到：退避重试后仍能读到账号', h9.info().user?.nickname === '大葉', JSON.stringify(h9.info().user));
+    check('服务晚到：迟到不影响脱敏', h9.info().user?.maskedContact === '138****6688', h9.info().user?.maskedContact);
+  }
+
+  // e10. 引擎刚起时 getProfile 回 failed，暖机后 ready → 重试能自愈
+  {
+    const svc10 = fakeAccountSvc({ profile: readyProfile, failFirst: true });
+    const h10 = makeHost({ get: (n) => (n === 'deepseekAccount' ? svc10 : undefined) });
+    await h10.whenAccountReady();
+    check('首轮 failed 后重试成功', h10.info().user?.nickname === '大葉', JSON.stringify(h10.info().user));
+    check('failed 重试确实多打了一次 RPC', svc10.getProfileCalls() >= 2, String(svc10.getProfileCalls()));
+  }
+
+  // e11. 预热窗口结束仍无服务 → info() 惰性重拉（服务随后出现也能自愈）
+  {
+    let late;
+    const ctx11 = { get: (n) => (n === 'deepseekAccount' ? late : undefined) };
+    const h11 = createCordisHost({
+      ctx: ctx11,
+      accountRetryDelays: [0],
+      accountLazyRetryMs: 5,
+    });
+    await h11.whenAccountReady();
+    check('窗口结束且无服务 → 暂不发 user', !('user' in h11.info()));
+    late = fakeAccountSvc({ profile: readyProfile });
+    // 越过惰性节流窗口，再读一次 /host
+    await new Promise((r) => setTimeout(r, 30));
+    h11.info();
+    const healed = await waitFor(() => h11.info().user?.nickname === '大葉');
+    check('info() 惰性重拉让迟到服务自愈', healed, JSON.stringify(h11.info().user));
+  }
+
+  // e12. RPC 失败不清掉已有缓存（拿不到 ≠ 没登录）
+  {
+    let healthy = true;
+    const svc12 = {
+      async getProfile() {
+        if (healthy) return readyProfile;
+        throw new Error('rpc down');
+      },
+      async *watchState(_signal) { yield { type: 'credentials-changed', state: { status: 'credential-stored' } }; },
+    };
+    const h12 = makeHost({ get: (n) => (n === 'deepseekAccount' ? svc12 : undefined) });
+    await h12.whenAccountReady();
+    healthy = false;
+    await waitFor(() => false, 80); // 让 watch 事件的重拉跑完
+    check('RPC 失败时保留上次账号', h12.info().user?.nickname === '大葉', JSON.stringify(h12.info().user));
+  }
 }
 
 // ---- 3. 端到端：/mobile/v1/host 带出 user（mock gateway）----

@@ -18,7 +18,11 @@ const LOCK_MS = 60_000;
 const TOKEN_TTL_SEC = 30 * 24 * 3600;
 // 活跃设备上限：一台电脑的可信手机就那么几台；不设上限的话，每次重装 App
 // / 重新配对都会新增一条记录（历史上堆到过 60 条），面板数字失去意义。
-const MAX_ACTIVE_DEVICES = 5;
+//
+// 2026-11-26 由 5 收敛为 2：手机 + 平板刚好两台，第 3 台会挤掉最早那台
+// （被挤的凭证下次请求收到 4009，重新扫码即可）。上限不是"拒绝配对"——
+// 用户换设备时不该先跑去旧设备上手动下线。
+const MAX_ACTIVE_DEVICES = 2;
 
 const SCOPES = ['tasks.read', 'tasks.write', 'todos.answer', 'artifacts.read'];
 const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
