@@ -14,6 +14,7 @@ import { createMuxHost } from '../src/adapter/mux-host.mjs';
 import { createCordisHost } from '../src/adapter/cordis-host.mjs';
 import { resolveProvisioner, defaultTunnelStateFile } from '../src/provision-select.mjs';
 import { createDevDeviceSource } from '../src/dev-devices.mjs';
+import { resolveHostId } from '../src/instance-id.mjs';
 import { DISTRIBUTION_TUNNEL, DISTRIBUTION_PUSH } from '../src/distribution-config.mjs';
 import { PLUGIN_VERSION } from '../src/version.mjs';
 
@@ -77,12 +78,20 @@ export function apply(ctx = {}, config = {}) {
     //   · mock    —— 契约夹具回放（联调/截图基线），需显式 config.host='mock' 或 env；
     //   · 'http'  —— 探测式 HTTP 宿主（考古确认 /api/remote.mux 不存在，仅保留 probe 诊断）。
     const hostKind = config.host || process.env.DSH_MOBILE_HOST || 'mux';
-    log(`boot  version=${version} hostKind=${hostKind} port=${config.port || process.env.DSH_MOBILE_PORT || 3081}`);
+    // 本机实例标识（2026-12-04）：每台电脑一个稳定 id，随 /host 与配对回执下发。
+    // 手机端「我的电脑」列表靠它区分不同电脑——以前这里是常量 host_cordis，
+    // 第二台电脑扫码会被当成第一台（详见 src/instance-id.mjs 的注释）。
+    const hostId = resolveHostId({
+      file: config.instanceFile || process.env.DSH_INSTANCE_FILE || undefined,
+      log,
+    });
+    log(`boot  version=${version} hostKind=${hostKind} hostId=${hostId} port=${config.port || process.env.DSH_MOBILE_PORT || 3081}`);
     const host =
       hostKind === 'mux' || hostKind === 'cordis'
         ? createCordisHost({
             ctx, log,
             hostname: config.hostName,
+            hostId,
             // 桌面端登录账号（0.3.9）：config.user / config.hostUser 二选一；
             // 都没有时适配器内部还会尝试宿主上下文，最终取不到就不发字段。
             user: config.user || config.hostUser,
@@ -132,7 +141,9 @@ export function apply(ctx = {}, config = {}) {
         executable: cloudflareBin,
       },
       stateFile: tunnelStateFile,
-      hostId: 'host_cordis',
+      // 开通服务只把它当来源标注写日志：同样换成实例 id，
+      // 免得所有机器在服务端日志里都叫 host_cordis，出问题没法区分。
+      hostId,
       log,
     };
     const provisioner = resolveProvisioner(provisionerInput);

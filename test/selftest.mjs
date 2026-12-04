@@ -331,6 +331,8 @@ const isolateDir = mkdtempSync(path.join(os.tmpdir(), 'dsh-selftest-'));
 const isolate = {
   logFile: path.join(isolateDir, 'plugin.log'),
   pairingFile: path.join(isolateDir, 'devices.json'),
+  // 本机实例标识（hostId 的来源）也落在隔离目录：跑测试不该动用户 home
+  instanceFile: path.join(isolateDir, 'instance.json'),
   // provisioner=state + 空状态文件 → 不碰任何 Cloudflare 凭据，退化成 Quick Tunnel
   tunnel: { stateFile: path.join(isolateDir, 'tunnel.json'), provisioner: 'state' },
 };

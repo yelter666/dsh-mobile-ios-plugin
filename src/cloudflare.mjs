@@ -171,6 +171,17 @@ class BaseProvisioner {
     return next;
   }
 
+  /**
+   * 状态里记的地址是否仍属当前域名。
+   *
+   * 只认「真正的子域」：`aimobile.top` 本身或 `xaimobile.top` 这类后缀相似值都不算，
+   * 否则换域名后会被误判成「还是自己的」，短路又把死地址发出去。
+   */
+  #hostnameBelongs(hostname) {
+    const h = String(hostname || '').toLowerCase();
+    return h.endsWith(`.${this.baseDomain}`) && h.length > this.baseDomain.length + 1;
+  }
+
   get url() {
     return this.state ? `https://${this.state.hostname}` : null;
   }
@@ -210,7 +221,14 @@ class BaseProvisioner {
     // hosted 形态的旧版状态文件只有 hostname/tunnelId/credentialsFile，没有 token
     // （0.3.3 之前的 local 形态落的状态）。短路必须要求 token 在手，否则起不了
     // cloudflared 还报「token 缺失」——这种状态要走一次重新开通（子域回传，地址不漂移）。
+    //
+    // 地址还必须属于当前 baseDomain（2026-12-04 真机）：运营把通道域名从
+    // matrixboard.cn 换到 aimobile.top 后，状态里留着旧域名，短路会把这条**已经
+    // 解析不到**的地址一直发下去——面板、二维码全是旧的，重启宿主也没用，
+    // 因为 daily start 走的就是这条短路。不属于当前域名就重新开通一次：
+    // 子域随 subdomain 回传，前缀与 tunnel 都不变，只是域名换成新的。
     const shortCircuit = cached && cached.port === port
+      && this.#hostnameBelongs(cached.hostname)
       && (this.kind !== 'hosted' || cached.token);
     if (!force && shortCircuit) {
       // 已确认可解析就不再查；否则现场验一次，避免把「未生效」固化在状态里

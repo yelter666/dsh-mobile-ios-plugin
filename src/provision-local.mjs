@@ -597,7 +597,12 @@ export class LocalProvisioner {
 
     // 端口顺延：tunnel 与 DNS 都不用动，只重写本地 ingress 配置。
     // 不走这一步就会为了换个端口重新 route dns（多余的一次 CF 写入）。
-    if (!force && cached?.tunnelId && cached.hostname && cached.credentialsFile) {
+    //
+    // `rebuild` 必须排除在外（2026-12-04）：运营换 baseDomain 时上面的分支只把
+    // cached.hostname 改成了新域名，tunnelId 与 credentialsFile 都还在——正好命中
+    // 这条捷径，于是本地状态与 ingress 都显示新地址，Cloudflare 上却从未建过这条
+    // 记录，扫码必然「域名解析不到」。换域名必须走完整开通，真正 route dns。
+    if (!force && !rebuild && cached?.tunnelId && cached.hostname && cached.credentialsFile) {
       fs.mkdirSync(path.dirname(this.configFile), { recursive: true, mode: 0o700 });
       fs.writeFileSync(this.configFile, renderConfig({
         tunnelId: cached.tunnelId,

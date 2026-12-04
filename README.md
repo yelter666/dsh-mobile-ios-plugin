@@ -420,7 +420,7 @@ mock 的 `pendingTodos` 曾经是 `{ question, options:[{id,label}], createdAt }
 
 ### 固定地址：hosted 一键开通（分发形态，零 Cloudflare 操作）
 
-分发出去的插件用户没有、也不需要有 matrixboard.cn 的 Cloudflare 账号——按既定方案
+分发出去的插件用户没有、也不需要有域名的 Cloudflare 账号——按既定方案
 （`docs/product/DSH-mobile_固定地址开通方案.md` §3 hosted 产品形态）补齐服务端：
 
 - **开通服务**：`services/tunnel-enroll/`（Cloudflare Workers）。合约与
@@ -429,7 +429,7 @@ mock 的 `pendingTodos` 曾经是 `{ question, options:[{id,label}], createdAt }
 - **分发默认配置**：`gateway/src/distribution-config.mjs` 唯一来源，部署后填入
   endpoint + enrollToken 即对全部插件生效（config/env 可覆盖）。
 - **面板行为**：`hostedConfigured` 时不弹任何引导——「开启远程」一次点击，
-  服务端经开通服务分配 `dsh-xxxx.matrixboard.cn`、起隧道、出码一气呵成；
+  服务端经开通服务分配 `dsh-xxxx.<固定域名>`、起隧道、出码一气呵成；
   Cloudflare 浏览器授权引导只保留给未配置开通服务的自托管机器。
 - 回归：`test/install-continue.mjs`（37 断言，含 hosted 全链）、
   `services/tunnel-enroll/test/enroll-worker.mjs`（22 断言）。

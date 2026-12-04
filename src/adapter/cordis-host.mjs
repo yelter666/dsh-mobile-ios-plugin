@@ -56,6 +56,15 @@ const ACCOUNT_RETRY_DELAYS = [0, 600, 1800, 4000, 9000, 18000];
 const ACCOUNT_LAZY_RETRY_MS = 15000;
 
 /**
+ * 未注入实例 id 时的兜底（历史值，不改）。
+ *
+ * 2026-12-04 起入口会传入 `resolveHostId()`（每台电脑一个稳定 id）：
+ * 这个常量对**所有机器**都一样，手机端拿它当记录主键会把两台电脑并成一条。
+ * 保留兜底只为兼容直接构造适配器的老调用方与测试；产品路径不走到这里。
+ */
+const LEGACY_HOST_ID = 'host_cordis';
+
+/**
  * cordis 适配器**实际提供**的协议能力（caps 语义与 mock 对齐：客户端据此判 UI）。
  * 如实边界：todos.answer / events.resume 未映射（4021），绝不虚报；
  * ws.ticket 由网关统一并入（server.mjs GATEWAY_CAPS）。
@@ -163,7 +172,7 @@ function latestTurnUsage(records) {
   return { totalTokens, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens };
 }
 
-function summaryToTask(summary, hostName, workspaceIndex = null) {
+function summaryToTask(summary, hostName, workspaceIndex = null, hostId = LEGACY_HOST_ID) {
   const running = summary.running === true;
   const workspace = workspaceIndex?.bySession.get(String(summary.sessionId));
   return {
@@ -176,7 +185,7 @@ function summaryToTask(summary, hostName, workspaceIndex = null) {
     phase: null,
     startedAt: null,
     lastActivityAt: typeof summary.updatedAt === 'number' ? new Date(summary.updatedAt).toISOString() : null,
-    hostId: 'host_cordis',
+    hostId,
     hostName,
     cwd: summary.cwd ?? null,
     // 桌面侧栏的工作区分组（workspaceRegistry.list() 的 title/sessionIds）。
@@ -216,6 +225,9 @@ export function createCordisHost({
   log = () => {},
   hostname = displayHostName(),
   user = undefined,
+  // 本机实例标识（2026-12-04）：入口传 `resolveHostId()` 的结果，每台电脑一个。
+  // 不传则保留历史常量，老调用方与测试行为不变。
+  hostId = LEGACY_HOST_ID,
   // 仅测试注入更短的重试窗口（生产用默认值），别在别处传这两个参数。
   accountRetryDelays = ACCOUNT_RETRY_DELAYS,
   accountLazyRetryMs = ACCOUNT_LAZY_RETRY_MS,
@@ -1062,7 +1074,7 @@ export function createCordisHost({
         }
       });
       return {
-        hostId: 'host_cordis',
+        hostId,
         hostName: hostname,
         hostVersion: 'unknown',
         platform: process.platform,
@@ -1109,7 +1121,7 @@ export function createCordisHost({
             return (b.updatedAt ?? 0) - (a.updatedAt ?? 0);
           })
           .slice(0, limit)
-          .map((s) => withFlags(summaryToTask(s, hostname, workspaces), flags));
+          .map((s) => withFlags(summaryToTask(s, hostname, workspaces, hostId), flags));
         // 分组配置随列表下发：手机端据此给出与桌面一致的工作区标题与顺序。
         return {
           items,
@@ -1125,7 +1137,7 @@ export function createCordisHost({
         const summaries = await summaryList();
         const summary = summaries.find((s) => s.sessionId === taskId);
         if (!summary) throw fail(4011);
-        const task = withFlags(summaryToTask(summary, hostname, workspaceIndex()), workspaceFlags());
+        const task = withFlags(summaryToTask(summary, hostname, workspaceIndex(), hostId), workspaceFlags());
         // 产物清单要跟着详情一起回来。
         //
         // 为什么：手机端「对话里那句话提到的文件」要靠 `task.artifacts` 才认得出，
