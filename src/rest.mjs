@@ -120,6 +120,10 @@ const DESKTOP_CORS_PATHS = [
   // 否则 OPTIONS 落到 4404，浏览器报 Failed to fetch，POST 根本发不出去
   // （2026-11-22 真机复现；与下面 tunnel 按钮那批是同一类遗漏）。
   /^\/mobile\/v1\/pairing\/revoke-device$/,
+  // 推送（Phase B）：状态/测试/解除都是面板按钮，POST 必须过预检。
+  /^\/mobile\/v1\/push\/status$/,
+  /^\/mobile\/v1\/push\/test$/,
+  /^\/mobile\/v1\/push\/unregister$/,
   // 桌面面板的隧道按钮原本就在调这两个端点，但没进白名单：请求其实发出去了，
   // 只是响应被浏览器拦下，面板只能显示「操作失败」——隧道其实已经起来了。
   /^\/mobile\/v1\/tunnel\/start$/,
@@ -370,6 +374,21 @@ export function createRestRouter({ core, pairing, host, tickets, config = {}, lo
     const connected = new Set(typeof core.connectedDeviceIds === 'function' ? core.connectedDeviceIds() : []);
     // 面板要能点开看设备名并逐台下线：这里只给展示字段，绝不带凭证哈希/installId。
     const devices = pairing.listDevices().map((d) => ({ ...d, online: connected.has(d.deviceId) }));
+    // 权益快照：与 /entitlement 同源，桌面端配额唯一权威（方案 §5.1/§5.2）。
+    // entitlement 内部总有 free 兜底，所以「无结论」只发生在 config.entitlement 不存在
+    // （旧宿主 / 未启用权益）这一种情况——此时 account 为 null，面板隐藏权益行。
+    const snap = config.entitlement?.snapshot?.() ?? null;
+    const account = snap ? {
+      tier: snap.tier,
+      status: snap.status,
+      productId: snap.productId ?? null,
+      expiresAt: snap.expiresAt ?? null,
+      graceUntil: snap.graceUntil ?? null,
+      limits: snap.limits ?? null,
+      // 桌面端计数权威源在手机端（方案 §9 D1），插件无法跨机计数；
+      // overQuota 恒为 null = 本机不知道，面板不得据此显示任何超限提示。
+      desktop: { desktopId: null, index: null, overQuota: null },
+    } : null;
     return send(ctx.res, 200, {
       ok: true,
       version: GATEWAY_VERSION,
@@ -380,9 +399,16 @@ export function createRestRouter({ core, pairing, host, tickets, config = {}, lo
       pairing: {
         activeDevices: stats.pairing.activeDevices,
         maxDevices: pairing.maxDevices,
+        // 上限来源：有权益内核就是 entitlement（free 2 / pro 5），否则历史默认 2。
+        // 面板据此区分「权益给的」与「兜底值」，不猜。
+        maxDevicesSource: config.entitlement ? 'entitlement' : 'legacy',
         onlineDevices: connected.size,
         devices,
       },
+      account,
+      // 推送快照：configured=false（未配中继）时面板隐藏「手机通知」整块，
+      // 与中继上线前完全一致。快照不含 previewKey/capabilityToken。
+      push: config.push?.snapshot?.() ?? null,
       sessions: { ready: stats.readySessions },
       tunnel,
       uptimeSec: stats.uptimeSec,
@@ -396,7 +422,15 @@ export function createRestRouter({ core, pairing, host, tickets, config = {}, lo
       version: '0.2.0',
       websocket: '/ws/mobile',
       protocolVersion: '1.0',
+      // capabilities 原样保留：它是**字符串数组**（如 ['tasks.read', ...]），
+      // 手机端/面板都按数组消费，改成对象会直接打断老客户端。只增不改是硬约束。
       capabilities: host.info().caps,
+      // 能力位另开一个对象字段承载（方案 §5.4 的 push/approval/liveActivity）。
+      // push=false 表示通知中继未上线（Phase B），面板据此隐藏「手机通知」整块。
+      features: { approval: true, liveActivity: true, push: Boolean(config.push?.configured) },
+      // 低于此版本的 App 看不到待批卡片等新能力。当前未按版本 gate 任何功能，
+      // 故等于网关自身版本；Phase B 上线后随功能门槛一起上调。
+      minAppVersion: GATEWAY_VERSION,
       generatedAt: clock().toISOString(),
     })
   );
@@ -489,6 +523,59 @@ export function createRestRouter({ core, pairing, host, tickets, config = {}, lo
     return send(ctx.res, 200, {
       revoked, droppedSessions, deviceId, allDevices: false, at: clock().toISOString(),
     }, DESKTOP_CORS);
+  });
+
+  // ── 推送中继（Phase B / T7）──────────────────────────────────
+  // 手机注册：带配对凭证调用，把 apnsToken/previewKey 交给网关，由网关注册到中继。
+  // capabilityToken 在网关侧生成，不经过手机（少一个泄露环节）。
+  route('POST', /^\/mobile\/v1\/push\/register$/, async (ctx) => {
+    const device = auth(ctx.req);
+    if (typeof config.push?.register !== 'function') throw fail(4021, '这台主机没有启用推送中继');
+    const body = await readJson(ctx.req);
+    const result = await config.push.register({
+      apnsToken: body.apnsToken,
+      previewKey: body.previewKey,
+      installId: device.installId,
+    });
+    if (!result?.ok) {
+      // 分类而不是笼统 500：面板/客户端据此判断「是没配置、还是参数不合法、还是中继拒了」。
+      if (result?.reason === 'not_configured') throw fail(4021, '推送中继尚未配置');
+      if (result?.reason === 'relay_rejected') throw fail(4500, '推送中继拒绝了注册，请稍后重试');
+      throw fail(4400, `推送注册参数不合法：${result?.reason ?? 'unknown'}`);
+    }
+    log(`rest  push register install=${String(device.installId || '').slice(0, 8)}…`);
+    return send(ctx.res, 200, { ok: true, push: config.push.snapshot() });
+  });
+
+  // 面板刷新用（回环 + 同机 Origin，与其它管理面一致）。
+  route('GET', /^\/mobile\/v1\/push\/status$/, async (ctx) => {
+    if (!isLoopbackRequest(ctx.req) || !isSameMachineOrigin(ctx.req)) throw fail(4003, '推送状态只允许在主机本机查看');
+    return send(ctx.res, 200, { ok: true, push: config.push?.snapshot?.() ?? null }, DESKTOP_CORS);
+  });
+
+  // 测试推送：让用户/联调能确认「手机真的收到」。内容固定、不含任何任务数据。
+  route('POST', /^\/mobile\/v1\/push\/test$/, async (ctx) => {
+    if (!isLoopbackRequest(ctx.req) || !isSameMachineOrigin(ctx.req)) throw fail(4003, '测试推送只允许在主机本机发起');
+    // clock() 默认返回 Date 对象；直接插进模板会得到带空格/冒号/括号的长串，
+    // 中继拼成 apns-collapse-id 后被 APNs 以 BadCollapseId 拒绝（502 network 的假象）。
+    // 统一取毫秒时间戳，保证 collapse-id 短且合法。
+    const now = clock();
+    const stamp = typeof now === 'number' ? now : (now instanceof Date ? now.getTime() : Date.now());
+    const result = await config.push?.notify?.({
+      kind: 'completed',
+      taskId: `test_${stamp}`,
+      title: '测试通知',
+      body: '这是来自电脑的一条测试通知。',
+    });
+    if (!result?.ok) throw fail(4500, `测试推送未送达：${result?.reason ?? 'unknown'}`);
+    return send(ctx.res, 200, { ok: true, push: config.push.snapshot() }, DESKTOP_CORS);
+  });
+
+  // 解除注册：只清本机凭据，中继侧记录随 410/TTL 淘汰。
+  route('POST', /^\/mobile\/v1\/push\/unregister$/, async (ctx) => {
+    if (!isLoopbackRequest(ctx.req) || !isSameMachineOrigin(ctx.req)) throw fail(4003, '解除推送只允许在主机本机操作');
+    config.push?.unregister?.();
+    return send(ctx.res, 200, { ok: true, push: config.push?.snapshot?.() ?? null }, DESKTOP_CORS);
   });
 
   route('POST', /^\/mobile\/v1\/pairing\/revoke$/, async (ctx) => {
@@ -1229,6 +1316,9 @@ export function createRestRouter({ core, pairing, host, tickets, config = {}, lo
           traceId,
           ...(err.extra?.retryAfterMs ? { retryAfterMs: err.extra.retryAfterMs } : {}),
           ...(err.extra?.attemptsRemaining !== undefined ? { retryAfterMs: err.extra.retryAfterMs, attemptsRemaining: err.extra.attemptsRemaining } : {}),
+          // 容量类错误（5180/5181）：把上限与当前台数直接带给客户端，
+          // 手机/面板不用再猜「到底能连几台」。
+          ...(err.extra?.limit !== undefined ? { limit: err.extra.limit, activeDevices: err.extra.activeDevices } : {}),
         },
       };
       if (res.headersSent) return res.end();

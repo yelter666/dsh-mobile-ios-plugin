@@ -21,6 +21,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fail } from './protocol.mjs';
+import { DEFAULT_BASE_DOMAIN } from './base-domain.mjs';
 import { deriveSubdomain, isValidLabel } from './dns-label.mjs';
 import { DNS_PENDING_HINT, DNS_TAMPER_HINT, dnsWarningFor, evaluateDnsAnswer, probeDns } from './dns-probe.mjs';
 import { LocalProvisioner, LocalStateProvisioner, sanitizeZone } from './provision-local.mjs';
@@ -74,7 +75,7 @@ function saveState(file, state) {
 }
 
 class BaseProvisioner {
-  constructor({ stateFile = null, log = () => {}, baseDomain = 'matrixboard.cn', probe = null, zoneDiagnose = null } = {}) {
+  constructor({ stateFile = null, log = () => {}, baseDomain = DEFAULT_BASE_DOMAIN, probe = null, zoneDiagnose = null } = {}) {
     this.stateFile = stateFile;
     this.log = log;
     this.baseDomain = String(baseDomain).replace(/^\./, '').toLowerCase();
@@ -307,7 +308,7 @@ export class CloudflareProvisioner extends BaseProvisioner {
     apiToken = null,
     accountId = null,
     zoneId = null,
-    baseDomain = 'matrixboard.cn',
+    baseDomain = DEFAULT_BASE_DOMAIN,
     prefix = 'dsh',
     stateFile = null,
     seed = null,
@@ -552,7 +553,7 @@ export class HostedProvisioner extends BaseProvisioner {
     endpoint = null,
     enrollToken = null,
     hostId = null,
-    baseDomain = 'matrixboard.cn',
+    baseDomain = DEFAULT_BASE_DOMAIN,
     stateFile = null,
     fetchImpl = globalThis.fetch,
     log = () => {},
@@ -639,7 +640,7 @@ export class HostedProvisioner extends BaseProvisioner {
  * 这种情况必须**如实报错**，而不是让公网地址 502 给用户一个「连上了但没数据」。
  */
 export class StateProvisioner extends BaseProvisioner {
-  constructor({ stateFile = null, baseDomain = 'matrixboard.cn', log = () => {}, probe = null } = {}) {
+  constructor({ stateFile = null, baseDomain = DEFAULT_BASE_DOMAIN, log = () => {}, probe = null } = {}) {
     super({ stateFile, log, baseDomain, probe });
   }
 
@@ -680,7 +681,7 @@ export function createProvisioner(config = {}, { log = () => {}, stateFile = nul
       apiToken: config.apiToken || null,
       accountId: config.accountId || null,
       zoneId: config.zoneId || null,
-      baseDomain: config.baseDomain || 'matrixboard.cn',
+      baseDomain: config.baseDomain || DEFAULT_BASE_DOMAIN,
       prefix: config.prefix || 'dsh',
       seed: config.seed || null,
       stateFile,
@@ -690,7 +691,7 @@ export function createProvisioner(config = {}, { log = () => {}, stateFile = nul
   }
   if (kind === 'local') {
     return new LocalProvisioner({
-      baseDomain: config.baseDomain || 'matrixboard.cn',
+      baseDomain: config.baseDomain || DEFAULT_BASE_DOMAIN,
       prefix: config.prefix || 'dsh',
       executable: config.executable || 'cloudflared',
       stateFile,
@@ -712,14 +713,14 @@ export function createProvisioner(config = {}, { log = () => {}, stateFile = nul
     // 返回 null 的语义是「这台机器确实没有可复用的固定地址」，而不是「凭据不全就降级成随机地址」。
     const byToken = new StateProvisioner({
       stateFile,
-      baseDomain: config.baseDomain || 'matrixboard.cn',
+      baseDomain: config.baseDomain || DEFAULT_BASE_DOMAIN,
       log,
     });
     if (byToken.configured) return byToken;
     const byLocal = new LocalStateProvisioner({
       stateFile,
       configFile: config.configFile || null,
-      baseDomain: config.baseDomain || 'matrixboard.cn',
+      baseDomain: config.baseDomain || DEFAULT_BASE_DOMAIN,
       homeDir: config.homeDir || os.homedir(),
       log,
     });
@@ -730,7 +731,7 @@ export function createProvisioner(config = {}, { log = () => {}, stateFile = nul
       endpoint: config.endpoint || null,
       enrollToken: config.enrollToken || null,
       hostId,
-      baseDomain: config.baseDomain || 'matrixboard.cn',
+      baseDomain: config.baseDomain || DEFAULT_BASE_DOMAIN,
       stateFile,
       log,
     });

@@ -145,7 +145,7 @@ function parseSubprotocols(header = '') {
     .filter(Boolean);
 }
 
-export function attachWebSocket(server, { core, pairing, tickets, log = () => {}, hostAllow = () => true, gateRemote = null }) {
+export function attachWebSocket(server, { core, pairing, tickets, log = () => {}, hostAllow = () => true, gateRemote = null, push = null }) {
   const connections = new Set();
   let handshakes = 0;
   let rejects = 0;
@@ -272,10 +272,23 @@ export function attachWebSocket(server, { core, pairing, tickets, log = () => {}
           clearTimeout(helloTimer);
           try {
             core.handleHello(session, msg);
-            // hello 已通过凭证校验：把客户端「关于」页当前的设备名全称同步到注册表，
-            // 面板下一次刷新即可看到改名后的名字（配对时记下的名字只是初始值）。
+            // hello 已通过凭证校验：刷新最近出现时间 + 同步「关于」页设备名全称，
+            // 面板据此判断在线态与「多久没来了」。配对时记下的名字只是初始值。
+            pairing.touchDevice?.(session.device.deviceId);
             if (typeof msg.deviceName === 'string') {
               pairing.renameDevice(session.device.deviceId, msg.deviceName);
+            }
+            // 远程推送注册（Phase B）：手机在 hello 里顺手带 apnsToken/previewKey。
+            // 走 hello 而不是新增端点，是为了不逼手机多开一条请求链；
+            // 失败只记日志——推送是旁路，不能影响已成功的握手。
+            if (msg.apnsToken || msg.previewKey) {
+              Promise.resolve(push?.register?.({
+                apnsToken: msg.apnsToken,
+                previewKey: msg.previewKey,
+                installId: session.device.installId,
+              })).then((r) => {
+                if (r && r.ok === false) log(`push  手机上报注册未完成：${r.reason}`);
+              }).catch((err) => log(`push  手机上报注册异常：${err.message}`));
             }
           } catch (err) {
             rejectAndClose(err);
@@ -290,6 +303,9 @@ export function attachWebSocket(server, { core, pairing, tickets, log = () => {}
           return;
         }
         if (msg.t === 'ping') {
+          // 心跳也刷新 lastSeenAt：设备可能 hello 后长期只发 ping，
+          // 若不算心跳，在线设备的「最近出现」会停在首次握手时间。
+          if (session.device) pairing.touchDevice?.(session.device.deviceId);
           session.send({ t: 'pong', serverTime: new Date().toISOString() });
           return;
         }

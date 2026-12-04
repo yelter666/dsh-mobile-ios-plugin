@@ -72,7 +72,7 @@ function fakeCert({ zoneId = ZONE_ID, accountId = ACCOUNT_ID, apiToken = 'fake-z
 
 console.log('\n1) zone 归因：每种状态给出不同结论\n');
 {
-  const moved = classifyZone({ zone: { status: 'moved', nameServers: NS_A, zoneName: 'matrixboard.cn' }, publicNs: NS_B, dnsOk: false });
+  const moved = classifyZone({ zone: { status: 'moved', nameServers: NS_A, zoneName: 'aimobile.top' }, publicNs: NS_B, dnsOk: false });
   check('moved 被识别为 moved', moved.code === 'moved', JSON.stringify(moved));
   check('moved 保留本账号期望 NS', JSON.stringify(moved.expectedNs) === JSON.stringify(NS_A));
   check('moved 保留公网实际 NS', JSON.stringify(moved.publicNs) === JSON.stringify(NS_B));
@@ -130,7 +130,7 @@ console.log('\n3) 读 cert.pem：零额外凭据就能知道域名归谁\n');
 console.log('\n4) 查 zone：成功给结论，网络/权限失败一律降级为 null\n');
 {
   const fetchOk = stubFetch([
-    [/\/zones\/da28630a/, () => okBody({ id: ZONE_ID, name: 'matrixboard.cn', status: 'moved', name_servers: NS_A, account: { id: ACCOUNT_ID }, modified_on: '2026-11-18T09:49:52Z' })],
+    [/\/zones\/da28630a/, () => okBody({ id: ZONE_ID, name: 'aimobile.top', status: 'moved', name_servers: NS_A, account: { id: ACCOUNT_ID }, modified_on: '2026-11-18T09:49:52Z' })],
     [/\/accounts\//, () => okBody({ id: ACCOUNT_ID, name: "815353729@qq.com's Account" })],
   ]);
   const health = await fetchZoneHealth({ zoneId: ZONE_ID, apiToken: 't', fetchImpl: fetchOk });
@@ -153,16 +153,16 @@ console.log('\n5) diagnoseZone：把 cert + 公网 NS 合成一个结论\n');
   fs.mkdirSync(path.join(home, '.cloudflared'), { recursive: true });
   fs.writeFileSync(path.join(home, '.cloudflared', 'cert.pem'), fakeCert());
   const fetchImpl = stubFetch([
-    [/\/zones\/da28630a/, () => okBody({ id: ZONE_ID, name: 'matrixboard.cn', status: 'moved', name_servers: NS_A, account: { id: ACCOUNT_ID } })],
+    [/\/zones\/da28630a/, () => okBody({ id: ZONE_ID, name: 'aimobile.top', status: 'moved', name_servers: NS_A, account: { id: ACCOUNT_ID } })],
     [/\/accounts\//, () => okBody({ id: ACCOUNT_ID, name: 'acct' })],
   ]);
-  const zone = await diagnoseZone({ homeDir: home, baseDomain: 'matrixboard.cn', publicNs: NS_B, dnsOk: false, fetchImpl });
+  const zone = await diagnoseZone({ homeDir: home, baseDomain: 'aimobile.top', publicNs: NS_B, dnsOk: false, fetchImpl });
   check('诊断结论是 moved', zone.code === 'moved', JSON.stringify(zone));
   check('诊断不泄露 token', !JSON.stringify(zone).includes('fake-zone-token'));
 
   const noCertHome = path.join(tmp, 'home-diag-none');
   fs.mkdirSync(noCertHome, { recursive: true });
-  const fallback = await diagnoseZone({ homeDir: noCertHome, baseDomain: 'matrixboard.cn', publicNs: [], dnsOk: false, fetchImpl });
+  const fallback = await diagnoseZone({ homeDir: noCertHome, baseDomain: 'aimobile.top', publicNs: [], dnsOk: false, fetchImpl });
   check('无凭据时退回 unknown，不抛', fallback.code === 'unknown');
 }
 
@@ -172,19 +172,19 @@ console.log('\n6) 多机抢址：绝不静默覆盖别人的固定地址\n');
   fs.mkdirSync(path.join(home, '.cloudflared'), { recursive: true });
   fs.writeFileSync(path.join(home, '.cloudflared', 'cert.pem'), fakeCert());
   const fetchImpl = stubFetch([
-    [/\/zones\?name=/, () => okBody([{ id: ZONE_ID, name: 'matrixboard.cn', status: 'active', name_servers: NS_A }])],
-    [/\/dns_records/, () => okBody([{ type: 'CNAME', name: 'dsh-x.matrixboard.cn', content: `${OTHER_TUNNEL}.cfargotunnel.com` }])],
+    [/\/zones\?name=/, () => okBody([{ id: ZONE_ID, name: 'aimobile.top', status: 'active', name_servers: NS_A }])],
+    [/\/dns_records/, () => okBody([{ type: 'CNAME', name: 'dsh-x.aimobile.top', content: `${OTHER_TUNNEL}.cfargotunnel.com` }])],
   ]);
-  const owner = await findDnsOwner({ homeDir: home, baseDomain: 'matrixboard.cn', hostname: 'dsh-x.matrixboard.cn', fetchImpl });
+  const owner = await findDnsOwner({ homeDir: home, baseDomain: 'aimobile.top', hostname: 'dsh-x.aimobile.top', fetchImpl });
   check('查到这条记录的归属隧道', owner === `${OTHER_TUNNEL}.cfargotunnel.com`, owner);
   check('归属是别人 → cnameBelongsTo 为 false', cnameBelongsTo(owner, TUNNEL_ID) === false);
   check('归属是自己 → 视为可复用', cnameBelongsTo(owner, OTHER_TUNNEL) === true);
 
-  const noRecord = stubFetch([[/\/zones\?name=/, () => okBody([{ id: ZONE_ID, name: 'matrixboard.cn' }])], [/\/dns_records/, () => okBody([])]]);
-  check('没有记录时返回 null', (await findDnsOwner({ homeDir: home, baseDomain: 'matrixboard.cn', hostname: 'dsh-y.matrixboard.cn', fetchImpl: noRecord })) === null);
+  const noRecord = stubFetch([[/\/zones\?name=/, () => okBody([{ id: ZONE_ID, name: 'aimobile.top' }])], [/\/dns_records/, () => okBody([])]]);
+  check('没有记录时返回 null', (await findDnsOwner({ homeDir: home, baseDomain: 'aimobile.top', hostname: 'dsh-y.aimobile.top', fetchImpl: noRecord })) === null);
 
   const broken = stubFetch([[/\/zones\?name=/, () => { throw new Error('offline'); }]]);
-  check('查不到归属时返回 null（不阻断开通）', (await findDnsOwner({ homeDir: home, baseDomain: 'matrixboard.cn', hostname: 'dsh-z.matrixboard.cn', fetchImpl: broken })) === null);
+  check('查不到归属时返回 null（不阻断开通）', (await findDnsOwner({ homeDir: home, baseDomain: 'aimobile.top', hostname: 'dsh-z.aimobile.top', fetchImpl: broken })) === null);
 }
 
 console.log('\n7) 端到端：moved 会被写进状态，面板据此改文案\n');
@@ -197,7 +197,7 @@ console.log('\n7) 端到端：moved 会被写进状态，面板据此改文案\n
   const configFile = path.join(home, 'tunnel-config.yml');
   const calls = [];
   const p = new LocalProvisioner({
-    baseDomain: 'matrixboard.cn',
+    baseDomain: 'aimobile.top',
     seed: 'install-moved',
     stateFile,
     configFile,
@@ -215,13 +215,13 @@ console.log('\n7) 端到端：moved 会被写进状态，面板据此改文案\n
     probe: async () => ({ ok: false, kind: null, records: [] }),
     zoneDiagnose: async () => ({
       code: 'moved', status: 'moved', expectedNs: NS_A, publicNs: NS_B,
-      zoneName: 'matrixboard.cn', accountName: "815353729@qq.com's Account", zoneId: ZONE_ID, accountId: ACCOUNT_ID,
+      zoneName: 'aimobile.top', accountName: "815353729@qq.com's Account", zoneId: ZONE_ID, accountId: ACCOUNT_ID,
     }),
     ownerLookup: async () => null,
   });
 
   const r = await p.ensure({ port: 3081 });
-  check('开通仍成功写出地址', /^https:\/\/dsh-[0-9a-f]{10}\.matrixboard\.cn$/.test(r.url), r.url);
+  check('开通仍成功写出地址', /^https:\/\/dsh-[0-9a-f]{10}\.aimobile\.top$/.test(r.url), r.url);
   check('解析不到时 dnsOk=false', r.dnsOk === false);
   check('返回值带上 zone 结论', r.zone?.code === 'moved', JSON.stringify(r.zone));
   check('zone 结论不含账号/zone 内部 ID（只给展示字段）',
@@ -233,7 +233,7 @@ console.log('\n7) 端到端：moved 会被写进状态，面板据此改文案\n
     && JSON.stringify(p.status().zone.publicNs) === JSON.stringify(NS_B));
 
   // 改完 NS 后再重检：结论必须能被覆盖（不能把 moved 固化）
-  p.zoneDiagnose = async () => ({ code: 'ok', status: 'active', expectedNs: NS_A, publicNs: NS_A, zoneName: 'matrixboard.cn' });
+  p.zoneDiagnose = async () => ({ code: 'ok', status: 'active', expectedNs: NS_A, publicNs: NS_A, zoneName: 'aimobile.top' });
   p.probe = async () => ({ ok: true, kind: 'CNAME', records: [`${TUNNEL_ID}.cfargotunnel.com`] });
   const again = await p.recheckDns();
   check('NS 改对后重检通过', again.ok === true, JSON.stringify(again));
@@ -251,7 +251,7 @@ console.log('\n8) 抢址保护：目标地址属于另一条隧道时拒绝 over
   fs.writeFileSync(path.join(cfDir, 'cert.pem'), fakeCert());
   const calls = [];
   const p = new LocalProvisioner({
-    baseDomain: 'matrixboard.cn',
+    baseDomain: 'aimobile.top',
     seed: 'install-conflict',
     stateFile: path.join(home, 'tunnel-named.json'),
     configFile: path.join(home, 'tunnel-config.yml'),
@@ -283,7 +283,7 @@ console.log('\n8) 抢址保护：目标地址属于另一条隧道时拒绝 over
 
   // 归属是自己的旧隧道：允许继续（重启后重建 ingress 的正常路径）
   const p2 = new LocalProvisioner({
-    baseDomain: 'matrixboard.cn',
+    baseDomain: 'aimobile.top',
     seed: 'install-conflict',
     stateFile: path.join(home, 'tunnel-named2.json'),
     configFile: path.join(home, 'tunnel-config2.yml'),
@@ -309,7 +309,7 @@ console.log('\n9) 生产接线：createProvisioner 必须真的挂上归因与�
   const h = path.join(tmp, 'home-wire');
   fs.mkdirSync(h, { recursive: true });
   const p = createProvisioner(
-    { provisioner: 'local', baseDomain: 'matrixboard.cn' },
+    { provisioner: 'local', baseDomain: 'aimobile.top' },
     { log: () => {}, stateFile: path.join(h, 'tunnel-named.json') },
   );
   check('local 开通器拿到了 zone 归因能力', typeof p?.zoneDiagnose === 'function');
@@ -332,7 +332,7 @@ console.log('\n10) 授权账号变更：重建隧道但保留同一个固定地�
     installationId: 'abc',
     account: ACCOUNT_ID, // 旧账号
     subdomain: 'dsh-keepme0000',
-    hostname: 'dsh-keepme0000.matrixboard.cn',
+    hostname: 'dsh-keepme0000.aimobile.top',
     tunnelId: oldTunnel,
     credentialsFile: path.join(cfDir, `${oldTunnel}.json`),
     configFile: path.join(home, 'tunnel-config.yml'),
@@ -343,7 +343,7 @@ console.log('\n10) 授权账号变更：重建隧道但保留同一个固定地�
 
   const calls = [];
   const p = new LocalProvisioner({
-    baseDomain: 'matrixboard.cn',
+    baseDomain: 'aimobile.top',
     seed: 'install-switch',
     stateFile,
     configFile: path.join(home, 'tunnel-config.yml'),
@@ -366,14 +366,14 @@ console.log('\n10) 授权账号变更：重建隧道但保留同一个固定地�
   const st = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
   check('账号变更后重建了隧道（没沿用旧 id）', st.tunnelId === newTunnel, st.tunnelId);
   check('调用了 tunnel create', calls.some((c) => c.startsWith('tunnel create')), calls.join(' | '));
-  check('固定地址保持不变（子域沿用）', r.hostname === 'dsh-keepme0000.matrixboard.cn', r.hostname);
+  check('固定地址保持不变（子域沿用）', r.hostname === 'dsh-keepme0000.aimobile.top', r.hostname);
   check('状态文件记下新账号，下次变更才认得出来', st.account === 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb');
   check('重建后照常写 DNS', calls.some((c) => c.includes('route dns') && c.includes('dsh-keepme0000')), calls.join(' | '));
   check('新隧道凭据路径已更新', st.credentialsFile.endsWith(`${newTunnel}.json`), st.credentialsFile);
 
   // 同一账号再次启动：不该无谓重建
   const again = new LocalProvisioner({
-    baseDomain: 'matrixboard.cn',
+    baseDomain: 'aimobile.top',
     seed: 'install-switch',
     stateFile,
     configFile: path.join(home, 'tunnel-config.yml'),
@@ -410,7 +410,7 @@ console.log('\n11) 老状态文件没有 account 字段：靠「隧道是否还�
     version: 1,
     installationId: 'legacy1',
     subdomain: 'dsh-legacy0000',
-    hostname: 'dsh-legacy0000.matrixboard.cn',
+    hostname: 'dsh-legacy0000.aimobile.top',
     tunnelId: oldTunnel,
     credentialsFile: path.join(cfDir, `${oldTunnel}.json`),
     configFile: path.join(home, 'tunnel-config.yml'),
@@ -422,7 +422,7 @@ console.log('\n11) 老状态文件没有 account 字段：靠「隧道是否还�
 
   const calls = [];
   const p = new LocalProvisioner({
-    baseDomain: 'matrixboard.cn',
+    baseDomain: 'aimobile.top',
     seed: 'legacy-switch',
     stateFile,
     configFile: path.join(home, 'tunnel-config.yml'),
@@ -445,14 +445,14 @@ console.log('\n11) 老状态文件没有 account 字段：靠「隧道是否还�
   const st = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
   check('查了当前账号的隧道列表', calls.some((c) => c.startsWith('tunnel list')), calls.join(' | '));
   check('旧隧道不在账号里 → 重建', st.tunnelId === newTunnel, st.tunnelId);
-  check('重建后仍沿用同一个子域', r.hostname === 'dsh-legacy0000.matrixboard.cn', r.hostname);
+  check('重建后仍沿用同一个子域', r.hostname === 'dsh-legacy0000.aimobile.top', r.hostname);
   check('重建后补写 account 字段', st.account === 'cccccccccccccccccccccccccccccccc', String(st.account));
 
   // 反向：隧道确实还在当前账号（列表里有它）→ 不该重建
   fs.writeFileSync(stateFile, JSON.stringify({ ...legacy, tunnelId: newTunnel, credentialsFile: path.join(cfDir, `${newTunnel}.json`) }));
   const keep = [];
   const p2 = new LocalProvisioner({
-    baseDomain: 'matrixboard.cn',
+    baseDomain: 'aimobile.top',
     seed: 'legacy-switch',
     stateFile,
     configFile: path.join(home, 'tunnel-config.yml'),
@@ -471,7 +471,7 @@ console.log('\n11) 老状态文件没有 account 字段：靠「隧道是否还�
   // 边界：列表查不到（网络/凭据抖动）不能把好好的隧道判死
   const flaky = [];
   const p3 = new LocalProvisioner({
-    baseDomain: 'matrixboard.cn',
+    baseDomain: 'aimobile.top',
     seed: 'legacy-switch',
     stateFile,
     configFile: path.join(home, 'tunnel-config.yml'),
@@ -509,7 +509,7 @@ console.log('\n12) 真实 cloudflared list 输出：deleted_at 是 Go 零值时�
     version: 1,
     installationId: 'zero1',
     subdomain: 'dsh-zero00000',
-    hostname: 'dsh-zero00000.matrixboard.cn',
+    hostname: 'dsh-zero00000.aimobile.top',
     tunnelId: existing,
     credentialsFile: path.join(cfDir, `${existing}.json`),
     configFile: path.join(home, 'tunnel-config.yml'),
@@ -530,7 +530,7 @@ console.log('\n12) 真实 cloudflared list 输出：deleted_at 是 Go 零值时�
   const calls = [];
   const logs = [];
   const p = new LocalProvisioner({
-    baseDomain: 'matrixboard.cn',
+    baseDomain: 'aimobile.top',
     seed: 'zero-seed',
     stateFile,
     configFile: path.join(home, 'tunnel-config.yml'),
@@ -569,7 +569,7 @@ console.log('\n12) 真实 cloudflared list 输出：deleted_at 是 Go 零值时�
     version: 1,
     installationId: 'gone1',
     subdomain: 'dsh-gone00000',
-    hostname: 'dsh-gone00000.matrixboard.cn',
+    hostname: 'dsh-gone00000.aimobile.top',
     tunnelId: 'dead0000-0000-0000-0000-000000000000',
     credentialsFile: path.join(cfDir2, 'dead.json'),
     configFile: path.join(home2, 'tunnel-config.yml'),
@@ -579,7 +579,7 @@ console.log('\n12) 真实 cloudflared list 输出：deleted_at 是 Go 零值时�
   const fresh = '77777777-6666-5555-4444-333333333333';
   const calls2 = [];
   const p2 = new LocalProvisioner({
-    baseDomain: 'matrixboard.cn',
+    baseDomain: 'aimobile.top',
     seed: 'gone-seed',
     stateFile: stateFile2,
     configFile: path.join(home2, 'tunnel-config.yml'),

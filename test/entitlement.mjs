@@ -84,6 +84,20 @@ console.log('\n正例：四种交易');
   const snap = store.ingest(signJws({ ...baseTx, expiresDate: NOW + 300 * DAY }));
   check('有效年付 → pro / active', snap.tier === 'pro' && snap.status === 'active', JSON.stringify(snap));
   check('有效年付 → 远程放行', snap.remoteAllowed === true);
+  check('Pro → 手机连接上限 5 台（limits.maxPhones=5，2026-12-02 裁定）',
+    snap.limits?.maxDesktops === 3 && snap.limits?.maxPhones === 5, JSON.stringify(snap.limits));
+}
+{
+  const store = createEntitlement({ rootPins: [rootPin], clock });
+  const snap = store.snapshot();
+  check('免费 → 手机连接上限 2 台（limits.maxPhones=2）',
+    snap.limits?.maxDesktops === 1 && snap.limits?.maxPhones === 2, JSON.stringify(snap.limits));
+}
+{
+  const store = createEntitlement({ rootPins: [rootPin], clock, limits: { maxDesktops: 5, maxPhones: 2 } });
+  const snap = store.snapshot();
+  check('limits 可由配置覆盖（grandfather 老用户 5 台，方案 §9 D3）',
+    snap.limits?.maxDesktops === 5, JSON.stringify(snap.limits));
 }
 {
   const store = createEntitlement({ rootPins: [rootPin], clock });

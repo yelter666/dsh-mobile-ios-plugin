@@ -21,6 +21,7 @@ import path from 'node:path';
 import { execFile as nodeExecFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fail } from './protocol.mjs';
+import { DEFAULT_BASE_DOMAIN } from './base-domain.mjs';
 import { deriveSubdomain, isValidLabel } from './dns-label.mjs';
 import { dnsWarningFor, evaluateDnsAnswer, probeDns, resolveNs } from './dns-probe.mjs';
 import { cnameBelongsTo, readZoneCert } from './zone-health.mjs';
@@ -91,7 +92,7 @@ export function sanitizeZone(zone) {
 
 export class LocalProvisioner {
   constructor({
-    baseDomain = 'matrixboard.cn',
+    baseDomain = DEFAULT_BASE_DOMAIN,
     prefix = 'dsh',
     executable = 'cloudflared',
     stateFile = null,
@@ -782,7 +783,7 @@ export class LocalProvisioner {
  *   · 状态必须属于本机、凭据文件必须存在，否则 configured=false（不冒充别人的地址）。
  */
 export class LocalStateProvisioner {
-  constructor({ stateFile = null, configFile = null, baseDomain = 'matrixboard.cn', log = () => {}, homeDir = os.homedir() } = {}) {
+  constructor({ stateFile = null, configFile = null, baseDomain = DEFAULT_BASE_DOMAIN, log = () => {}, homeDir = os.homedir() } = {}) {
     this.stateFile = stateFile;
     this.configFile = configFile || (stateFile ? path.join(path.dirname(stateFile), 'tunnel-config.yml') : null);
     this.baseDomain = String(baseDomain || '').replace(/^\./, '').toLowerCase();

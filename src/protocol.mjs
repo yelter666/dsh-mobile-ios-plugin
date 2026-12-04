@@ -31,6 +31,13 @@ export const ERRORS = {
   // 交易凭据验不过（链不对 / 签名不对 / 环境不对）：让客户端重新取一次 JWS 再送，
   // 不要自动重试——重试同一个坏凭据永远不会成功。
   4031: { message: '订阅凭据无法验证，请重新同步', http: 400, retry: false, action: 'reSync' },
+  // 设备配额（2026-12-02，码段按用户裁定 5180/5181）。与 4029/4030 分开：
+  // 4029 是「操作太频繁」、4030 是「远程需要 Pro」，混用会让客户端弹错 UI。
+  // 5180 是**可恢复**的容量问题：解绑一台即可继续，不重试、不弹付费墙。
+  5180: { message: '手机连接数已达上限', http: 409, retry: false, action: 'manageDevices' },
+  // 5181 预留给「多桌面超出配额」（方案 T3 的桌面端部分，当前未启用）。
+  // 先登记而不是等用到再抢码段——码段只增不改是硬约束。
+  5181: { message: '桌面端数量已超出配额', http: 409, retry: false, action: 'manageDevices' },
   4400: { message: '请求参数不合法', http: 400, retry: false, action: 'fixRequest' },
   4404: { message: '接口不存在', http: 404, retry: false, action: 'fixRequest' },
   4500: { message: '主机内部错误', http: 500, retry: true, action: 'backoff' },

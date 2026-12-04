@@ -1,0 +1,12 @@
+{
+  "name": "dsh-push-relay",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "DSH 移动伴侣推送中继（Cloudflare Worker）：持有 APNs .p8，桌面端只上报事件",
+  "scripts": {
+    "test": "node test/worker.mjs",
+    "dev": "wrangler dev src/worker.mjs",
+    "deploy": "wrangler deploy"
+  }
+}

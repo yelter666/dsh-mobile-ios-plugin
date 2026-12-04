@@ -73,26 +73,26 @@ console.log('\n1) 凭据预检：五种「确定不可用」各给出不同结�
   fs.writeFileSync(path.join(home, '.cloudflared', 'cert.pem'), fakeCert());
 
   const okFetch = stubFetch([
-    [/\/zones\?name=/, () => okBody([{ id: ZONE_ID, name: 'matrixboard.cn', status: 'active', account: { id: ACCOUNT }, name_servers: [] }])],
+    [/\/zones\?name=/, () => okBody([{ id: ZONE_ID, name: 'aimobile.top', status: 'active', account: { id: ACCOUNT }, name_servers: [] }])],
     [/\/accounts\//, () => okBody({ id: ACCOUNT, name: "yelter@qq.com's Account" })],
   ]);
-  const ok = await verifyCertAccess({ homeDir: home, baseDomain: 'matrixboard.cn', fetchImpl: okFetch });
+  const ok = await verifyCertAccess({ homeDir: home, baseDomain: 'aimobile.top', fetchImpl: okFetch });
   check('证书与域名同账号 → ok', ok.state === 'ok' && ok.blocking === false, JSON.stringify(ok));
   check('ok 时带出账号名供提示使用', ok.accountName === "yelter@qq.com's Account", String(ok.accountName));
   check('预检结论绝不回传 token', !JSON.stringify(ok).includes('zone-token-abc'), JSON.stringify(ok));
 
-  const missing = await verifyCertAccess({ homeDir: tmpHome('no-cert'), baseDomain: 'matrixboard.cn', fetchImpl: okFetch });
+  const missing = await verifyCertAccess({ homeDir: tmpHome('no-cert'), baseDomain: 'aimobile.top', fetchImpl: okFetch });
   check('没有 cert.pem → missing 且阻断', missing.state === 'missing' && missing.blocking === true, JSON.stringify(missing));
 
   const unreadableHome = tmpHome('bad-cert');
   fs.writeFileSync(path.join(unreadableHome, '.cloudflared', 'cert.pem'), 'fake-cert');
-  const unreadable = await verifyCertAccess({ homeDir: unreadableHome, baseDomain: 'matrixboard.cn', fetchImpl: okFetch });
+  const unreadable = await verifyCertAccess({ homeDir: unreadableHome, baseDomain: 'aimobile.top', fetchImpl: okFetch });
   check('cert.pem 结构不认识 → unreadable 但不阻断（降级）',
     unreadable.state === 'unreadable' && unreadable.blocking === false, JSON.stringify(unreadable));
 
   // 跨账号：token 是 zone 范围的，查不到这个域名 → 空列表
   const emptyFetch = stubFetch([[/\/zones\?name=/, () => okBody([])]]);
-  const cross = await verifyCertAccess({ homeDir: home, baseDomain: 'matrixboard.cn', fetchImpl: emptyFetch });
+  const cross = await verifyCertAccess({ homeDir: home, baseDomain: 'aimobile.top', fetchImpl: emptyFetch });
   check('token 看不到该域名 → zone-missing 且阻断', cross.state === 'zone-missing' && cross.blocking === true, JSON.stringify(cross));
   check('zone-missing 的提示点明「账号里看不到这个域名」', /看不到这个域名/.test(cross.hint || ''), cross.hint);
 
@@ -104,7 +104,7 @@ console.log('\n1) 凭据预检：五种「确定不可用」各给出不同结�
     [/\/zones\/[0-9a-f]{32}/, () => okBody({ id: ZONE_ID, name: 'other-site.com', status: 'active' })],
     [/\/accounts\//, () => okBody({ id: OTHER_ACCOUNT, name: "815353729@qq.com's Account" })],
   ]);
-  const scoped = await verifyCertAccess({ homeDir: home, baseDomain: 'matrixboard.cn', fetchImpl: scopedFetch });
+  const scoped = await verifyCertAccess({ homeDir: home, baseDomain: 'aimobile.top', fetchImpl: scopedFetch });
   check('证书授权的是另一个域名 → zone-scoped-other 且阻断',
     scoped.state === 'zone-scoped-other' && scoped.blocking === true, JSON.stringify(scoped));
   check('带出证书真正授权的域名', scoped.certZoneName === 'other-site.com', String(scoped.certZoneName));
@@ -118,48 +118,48 @@ console.log('\n1) 凭据预检：五种「确定不可用」各给出不同结�
     [/\/zones\/[0-9a-f]{32}/, () => errBody(400, [{ code: 1049, message: 'Invalid zone identifier' }])],
     [/\/accounts\//, () => okBody({ name: 'old-account' })],
   ]);
-  const gone = await verifyCertAccess({ homeDir: home, baseDomain: 'matrixboard.cn', fetchImpl: goneFetch });
+  const gone = await verifyCertAccess({ homeDir: home, baseDomain: 'aimobile.top', fetchImpl: goneFetch });
   check('证书里的 zone 已不存在 → stale-zone 且阻断',
     gone.state === 'stale-zone' && gone.blocking === true, JSON.stringify(gone));
 
   // 按名字列不出、按 ID 却读得到同一把 zone：属于 token 权限怪，**不能拦**（拦了就是误杀）
   const byIdFetch = stubFetch([
     [/\/zones\?name=/, () => okBody([])],
-    [/\/zones\/[0-9a-f]{32}/, () => okBody({ id: ZONE_ID, name: 'matrixboard.cn', status: 'active', account: { id: ACCOUNT } })],
+    [/\/zones\/[0-9a-f]{32}/, () => okBody({ id: ZONE_ID, name: 'aimobile.top', status: 'active', account: { id: ACCOUNT } })],
     [/\/accounts\//, () => okBody({ name: "yelter@qq.com's Account" })],
   ]);
-  const byId = await verifyCertAccess({ homeDir: home, baseDomain: 'matrixboard.cn', fetchImpl: byIdFetch });
+  const byId = await verifyCertAccess({ homeDir: home, baseDomain: 'aimobile.top', fetchImpl: byIdFetch });
   check('按名字列不出但按 ID 读得到目标域名 → ok（不误杀）',
     byId.state === 'ok' && byId.blocking === false, JSON.stringify(byId));
 
   const forbidding = stubFetch([[/\/zones\?name=/, () => errBody(403)]]);
-  const forbidden = await verifyCertAccess({ homeDir: home, baseDomain: 'matrixboard.cn', fetchImpl: forbidding });
+  const forbidden = await verifyCertAccess({ homeDir: home, baseDomain: 'aimobile.top', fetchImpl: forbidding });
   check('403 → forbidden 且阻断', forbidden.state === 'forbidden' && forbidden.blocking === true, JSON.stringify(forbidden));
 
   const mismatchFetch = stubFetch([
-    [/\/zones\?name=/, () => okBody([{ id: ZONE_ID, name: 'matrixboard.cn', status: 'active', account: { id: OTHER_ACCOUNT } }])],
+    [/\/zones\?name=/, () => okBody([{ id: ZONE_ID, name: 'aimobile.top', status: 'active', account: { id: OTHER_ACCOUNT } }])],
     [/\/accounts\//, () => okBody({ name: 'other' })],
   ]);
-  const mismatch = await verifyCertAccess({ homeDir: home, baseDomain: 'matrixboard.cn', fetchImpl: mismatchFetch });
+  const mismatch = await verifyCertAccess({ homeDir: home, baseDomain: 'aimobile.top', fetchImpl: mismatchFetch });
   check('zone 归属账号与证书不同 → account-mismatch 且阻断',
     mismatch.state === 'account-mismatch' && mismatch.blocking === true, JSON.stringify(mismatch));
 
   const staleFetch = stubFetch([
-    [/\/zones\?name=/, () => okBody([{ id: 'ffffeeee111122223333444455556666', name: 'matrixboard.cn', status: 'active', account: { id: ACCOUNT } }])],
+    [/\/zones\?name=/, () => okBody([{ id: 'ffffeeee111122223333444455556666', name: 'aimobile.top', status: 'active', account: { id: ACCOUNT } }])],
     [/\/accounts\//, () => okBody({ name: 'acc' })],
   ]);
-  const stale = await verifyCertAccess({ homeDir: home, baseDomain: 'matrixboard.cn', fetchImpl: staleFetch });
+  const stale = await verifyCertAccess({ homeDir: home, baseDomain: 'aimobile.top', fetchImpl: staleFetch });
   check('cert 指向旧 zoneID → stale-zone 且阻断', stale.state === 'stale-zone' && stale.blocking === true, JSON.stringify(stale));
 
   const movedFetch = stubFetch([
-    [/\/zones\?name=/, () => okBody([{ id: ZONE_ID, name: 'matrixboard.cn', status: 'moved', account: { id: ACCOUNT } }])],
+    [/\/zones\?name=/, () => okBody([{ id: ZONE_ID, name: 'aimobile.top', status: 'moved', account: { id: ACCOUNT } }])],
     [/\/accounts\//, () => okBody({ name: 'acc' })],
   ]);
-  const moved = await verifyCertAccess({ homeDir: home, baseDomain: 'matrixboard.cn', fetchImpl: movedFetch });
+  const moved = await verifyCertAccess({ homeDir: home, baseDomain: 'aimobile.top', fetchImpl: movedFetch });
   check('zone moved → zone-moved 且阻断', moved.state === 'zone-moved' && moved.blocking === true, JSON.stringify(moved));
 
   const offline = async () => { throw new Error('ENETUNREACH'); };
-  const unknown = await verifyCertAccess({ homeDir: home, baseDomain: 'matrixboard.cn', fetchImpl: offline });
+  const unknown = await verifyCertAccess({ homeDir: home, baseDomain: 'aimobile.top', fetchImpl: offline });
   check('断网 → unknown 且不阻断（不误杀正常凭据）',
     unknown.state === 'unknown' && unknown.blocking === false, JSON.stringify(unknown));
 }
@@ -175,14 +175,14 @@ console.log('\n2) 错误透传：code/reason 不再被第一行吞掉\n');
 
   const explained = explainTunnelFailure(new Error(
     'Command failed: cloudflared tunnel route dns x\nFailed to add route: code: 10000, reason: Authentication error',
-  ), { baseDomain: 'matrixboard.cn', accountName: "815353729@qq.com's Account" });
+  ), { baseDomain: 'aimobile.top', accountName: "815353729@qq.com's Account" });
   check('归类为 credentials', explained.reason === 'credentials', explained.reason);
-  check('提示说清「没有该域名的权限」', /没有 matrixboard\.cn 的权限/.test(explained.message), explained.message);
+  check('提示说清「没有该域名的权限」', /没有 aimobile\.top 的权限/.test(explained.message), explained.message);
   check('detail 给出 login 命令', /tunnel login/.test(explained.detail), explained.detail);
   check('detail 保留 cloudflared 原始 code', /code: 10000/.test(explained.detail), explained.detail);
   check('detail 点名当前证书所属账号', /815353729@qq\.com/.test(explained.detail), explained.detail);
 
-  const zoneErr = explainTunnelFailure(new Error('Failed to add route: zone not found'), { baseDomain: 'matrixboard.cn' });
+  const zoneErr = explainTunnelFailure(new Error('Failed to add route: zone not found'), { baseDomain: 'aimobile.top' });
   check('zone not found 归类为 zone', zoneErr.reason === 'zone', zoneErr.reason);
   check('zone 错误仍保留原文供排障', /zone not found/.test(zoneErr.message), zoneErr.message);
 }
@@ -193,7 +193,7 @@ console.log('\n3) 开通前预检：跨账号证书在写入之前就失败\n');
   fs.writeFileSync(path.join(home, '.cloudflared', 'cert.pem'), fakeCert());
   const calls = [];
   const prov = new LocalProvisioner({
-    baseDomain: 'matrixboard.cn',
+    baseDomain: 'aimobile.top',
     seed: 'cred-block',
     stateFile: path.join(home, 'tunnel-named.json'),
     configFile: path.join(home, 'tunnel-config.yml'),
@@ -209,7 +209,7 @@ console.log('\n3) 开通前预检：跨账号证书在写入之前就失败\n');
   check('错误码 4021（凭据前置条件不满足）', err?.code === 4021, String(err?.code));
   check('message 直接说明账号看不到域名', /看不到这个域名/.test(err?.message || ''), err?.message);
   check('detail 给出可执行 login 命令', /tunnel login/.test(err?.extra?.detail || ''), err?.extra?.detail);
-  check('detail 说明「选持有该域名的账号」', /持有 matrixboard\.cn 的账号/.test(err?.extra?.detail || ''), err?.extra?.detail);
+  check('detail 说明「选持有该域名的账号」', /持有 aimobile\.top 的账号/.test(err?.extra?.detail || ''), err?.extra?.detail);
   check('detail 明确否掉重装/重启这类无效动作', /重装插件/.test(err?.extra?.detail || ''), err?.extra?.detail);
   check('错误带 reason=credentials（供面板分流）', err?.extra?.reason === 'credentials', err?.extra?.reason);
   check('没有执行任何 cloudflared 子命令（写入之前就失败）', calls.length === 0, calls.join(' | '));
@@ -220,7 +220,7 @@ console.log('\n3) 开通前预检：跨账号证书在写入之前就失败\n');
   fs.writeFileSync(path.join(home2, '.cloudflared', 'cert.pem'), fakeCert());
   const created = [];
   const prov2 = new LocalProvisioner({
-    baseDomain: 'matrixboard.cn',
+    baseDomain: 'aimobile.top',
     seed: 'cred-unknown',
     stateFile: path.join(home2, 'tunnel-named.json'),
     configFile: path.join(home2, 'tunnel-config.yml'),
@@ -250,7 +250,7 @@ console.log('\n4) 预检结果有缓存：不发重复请求，login 后指纹�
   fs.writeFileSync(certFile, fakeCert());
   let calls = 0;
   const prov = new LocalProvisioner({
-    baseDomain: 'matrixboard.cn',
+    baseDomain: 'aimobile.top',
     stateFile: path.join(home, 'tunnel-named.json'),
     homeDir: home,
     log: () => {},
@@ -278,7 +278,7 @@ console.log('\n5) 状态归属：跨机拷来的状态不会被当成自己的�
     version: 1,
     installationId: 'from-old-machine',
     subdomain: 'dsh-oldmachine',
-    hostname: 'dsh-oldmachine.matrixboard.cn',
+    hostname: 'dsh-oldmachine.aimobile.top',
     tunnelId: TUNNEL_ID,
     credentialsFile: path.join(home, '.cloudflared', `${TUNNEL_ID}.json`),
     configFile: path.join(home, 'tunnel-config.yml'),
@@ -290,7 +290,7 @@ console.log('\n5) 状态归属：跨机拷来的状态不会被当成自己的�
   const logs = [];
   const newTunnel = '12121212-3434-5656-7878-909090909090';
   const prov = new LocalProvisioner({
-    baseDomain: 'matrixboard.cn',
+    baseDomain: 'aimobile.top',
     stateFile,
     configFile: path.join(home, 'tunnel-config.yml'),
     homeDir: home,
@@ -309,7 +309,7 @@ console.log('\n5) 状态归属：跨机拷来的状态不会被当成自己的�
   });
   const r = await prov.ensure({ port: 3081 });
   check('识别为外来状态并记录原因', logs.some((m) => String(m).includes('另一台电脑')), logs.join(' | '));
-  check('不再复用旧机器的地址', r.hostname !== 'dsh-oldmachine.matrixboard.cn', r.hostname);
+  check('不再复用旧机器的地址', r.hostname !== 'dsh-oldmachine.aimobile.top', r.hostname);
   const st = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
   check('换了新的安装标识', st.installationId !== 'from-old-machine', st.installationId);
   check('状态里改成本机的 machine id', st.machine?.id && st.machine.id !== 'f'.repeat(32), JSON.stringify(st.machine));
@@ -317,7 +317,7 @@ console.log('\n5) 状态归属：跨机拷来的状态不会被当成自己的�
 
   // 反向：本机自己的状态不能被误判
   const again = new LocalProvisioner({
-    baseDomain: 'matrixboard.cn', stateFile, configFile: path.join(home, 'tunnel-config.yml'), homeDir: home,
+    baseDomain: 'aimobile.top', stateFile, configFile: path.join(home, 'tunnel-config.yml'), homeDir: home,
     log: () => {}, run: async () => 'INF ok',
     probe: async () => ({ ok: true, kind: 'CNAME', records: [`${newTunnel}.cfargotunnel.com`] }),
     verifyAccess: async () => ({ state: 'ok', blocking: false, hint: null }),
@@ -335,7 +335,7 @@ console.log('\n6) 状态归属：tunnel 凭据丢了要重新分配，不能对�
     version: 1,
     installationId: 'lost',
     subdomain: 'dsh-lostcreds',
-    hostname: 'dsh-lostcreds.matrixboard.cn',
+    hostname: 'dsh-lostcreds.aimobile.top',
     tunnelId: TUNNEL_ID,
     credentialsFile: path.join(home, '.cloudflared', 'gone.json'), // 文件不存在
     configFile: path.join(home, 'tunnel-config.yml'),
@@ -344,7 +344,7 @@ console.log('\n6) 状态归属：tunnel 凭据丢了要重新分配，不能对�
   }));
   const fresh = '77777777-6666-5555-4444-333333333333';
   const prov = new LocalProvisioner({
-    baseDomain: 'matrixboard.cn', stateFile, configFile: path.join(home, 'tunnel-config.yml'), homeDir: home,
+    baseDomain: 'aimobile.top', stateFile, configFile: path.join(home, 'tunnel-config.yml'), homeDir: home,
     log: () => {},
     run: async (args) => {
       if (args[1] === 'list') return '[]';
@@ -359,7 +359,7 @@ console.log('\n6) 状态归属：tunnel 凭据丢了要重新分配，不能对�
     verifyAccess: async () => ({ state: 'ok', blocking: false, hint: null }),
   });
   const r = await prov.ensure({ port: 3081 });
-  check('凭据缺失 → 重新分配地址', r.hostname !== 'dsh-lostcreds.matrixboard.cn', r.hostname);
+  check('凭据缺失 → 重新分配地址', r.hostname !== 'dsh-lostcreds.aimobile.top', r.hostname);
   check('状态写入新的凭据路径', JSON.parse(fs.readFileSync(stateFile, 'utf8')).credentialsFile.endsWith(`${fresh}.json`));
 }
 
@@ -373,7 +373,7 @@ console.log('\n7) 老状态文件（没有 machine 字段）被认领，地址�
     version: 1,
     installationId: 'legacy',
     subdomain: 'dsh-legacyaddr',
-    hostname: 'dsh-legacyaddr.matrixboard.cn',
+    hostname: 'dsh-legacyaddr.aimobile.top',
     tunnelId: TUNNEL_ID,
     credentialsFile: path.join(home, '.cloudflared', `${TUNNEL_ID}.json`),
     configFile: path.join(home, 'tunnel-config.yml'),
@@ -383,12 +383,12 @@ console.log('\n7) 老状态文件（没有 machine 字段）被认领，地址�
   }));
   let cliCalls = 0;
   const prov = new LocalProvisioner({
-    baseDomain: 'matrixboard.cn', stateFile, configFile: path.join(home, 'tunnel-config.yml'), homeDir: home,
+    baseDomain: 'aimobile.top', stateFile, configFile: path.join(home, 'tunnel-config.yml'), homeDir: home,
     log: () => {}, run: async () => { cliCalls += 1; return 'INF ok'; },
     probe: async () => ({ ok: true, kind: 'CNAME', records: [`${TUNNEL_ID}.cfargotunnel.com`] }),
   });
   const r = await prov.ensure({ port: 3081 });
-  check('老状态照常复用地址', r.hostname === 'dsh-legacyaddr.matrixboard.cn', r.hostname);
+  check('老状态照常复用地址', r.hostname === 'dsh-legacyaddr.aimobile.top', r.hostname);
   check('零 CLI 调用（缓存命中不拉子进程）', cliCalls === 0, `calls=${cliCalls}`);
   check('认领后补写 machine 字段', Boolean(JSON.parse(fs.readFileSync(stateFile, 'utf8')).machine?.id));
 }
@@ -401,13 +401,13 @@ console.log('\n8) 没有 cert.pem 也能用固定地址（只读本机状态）\
   const configFile = path.join(home, 'tunnel-config.yml');
   fs.writeFileSync(configFile, renderConfig({
     tunnelId: TUNNEL_ID, credentialsFile: path.join(home, '.cloudflared', `${TUNNEL_ID}.json`),
-    hostname: 'dsh-stateonly.matrixboard.cn', port: 3081,
+    hostname: 'dsh-stateonly.aimobile.top', port: 3081,
   }));
   fs.writeFileSync(stateFile, JSON.stringify({
     version: 1,
     installationId: 'state-only',
     subdomain: 'dsh-stateonly',
-    hostname: 'dsh-stateonly.matrixboard.cn',
+    hostname: 'dsh-stateonly.aimobile.top',
     tunnelId: TUNNEL_ID,
     credentialsFile: path.join(home, '.cloudflared', `${TUNNEL_ID}.json`),
     configFile,
@@ -415,10 +415,10 @@ console.log('\n8) 没有 cert.pem 也能用固定地址（只读本机状态）\
     dnsOk: true,
   }));
 
-  const p = new LocalStateProvisioner({ stateFile, configFile, baseDomain: 'matrixboard.cn', homeDir: home, log: () => {} });
+  const p = new LocalStateProvisioner({ stateFile, configFile, baseDomain: 'aimobile.top', homeDir: home, log: () => {} });
   check('只读状态可复用 → configured', p.configured === true);
   const cred = await p.credential({ port: 3082 });
-  check('返回同一固定地址', cred.hostname === 'dsh-stateonly.matrixboard.cn', cred.hostname);
+  check('返回同一固定地址', cred.hostname === 'dsh-stateonly.aimobile.top', cred.hostname);
   check('端口顺延只重写本地 ingress', /127\.0\.0\.1:3082/.test(fs.readFileSync(configFile, 'utf8')));
   check('状态文件记下新端口', JSON.parse(fs.readFileSync(stateFile, 'utf8')).port === 3082);
 
@@ -428,13 +428,13 @@ console.log('\n8) 没有 cert.pem 也能用固定地址（只读本机状态）\
     ...JSON.parse(fs.readFileSync(stateFile, 'utf8')),
     machine: { id: 'e'.repeat(32), hostname: 'Other.local' },
   }));
-  const pf = new LocalStateProvisioner({ stateFile: foreignState, configFile, baseDomain: 'matrixboard.cn', homeDir: home, log: () => {} });
+  const pf = new LocalStateProvisioner({ stateFile: foreignState, configFile, baseDomain: 'aimobile.top', homeDir: home, log: () => {} });
   check('外来状态 → configured=false（不冒充别人的地址）', pf.configured === false);
 
   // 凭据缺失：同样不可用
   const brokenState = path.join(home, 'broken.json');
   fs.writeFileSync(brokenState, JSON.stringify({ ...JSON.parse(fs.readFileSync(stateFile, 'utf8')), credentialsFile: path.join(home, 'nope.json') }));
-  const pb = new LocalStateProvisioner({ stateFile: brokenState, configFile, baseDomain: 'matrixboard.cn', homeDir: home, log: () => {} });
+  const pb = new LocalStateProvisioner({ stateFile: brokenState, configFile, baseDomain: 'aimobile.top', homeDir: home, log: () => {} });
   check('凭据文件缺失 → configured=false', pb.configured === false);
 
   const reset = await p.reset();
@@ -448,7 +448,7 @@ console.log('\n9) 统一判定：两个入口同一套顺序\n');
   const home = tmpHome('resolve');
   fs.writeFileSync(path.join(home, '.cloudflared', 'cert.pem'), fakeCert());
   const withCert = resolveProvisioner({
-    tunnelCfg: { baseDomain: 'matrixboard.cn', executable: 'cloudflared' },
+    tunnelCfg: { baseDomain: 'aimobile.top', executable: 'cloudflared' },
     stateFile: path.join(home, 'tunnel-named.json'),
     homeDir: home,
     log: () => {},
@@ -461,22 +461,22 @@ console.log('\n9) 统一判定：两个入口同一套顺序\n');
   const configFile = path.join(noCertHome, 'tunnel-config.yml');
   fs.writeFileSync(configFile, renderConfig({
     tunnelId: TUNNEL_ID, credentialsFile: path.join(noCertHome, '.cloudflared', `${TUNNEL_ID}.json`),
-    hostname: 'dsh-resolve.matrixboard.cn', port: 3081,
+    hostname: 'dsh-resolve.aimobile.top', port: 3081,
   }));
   const stateFile = path.join(noCertHome, 'tunnel-named.json');
   fs.writeFileSync(stateFile, JSON.stringify({
-    version: 1, installationId: 'r', subdomain: 'dsh-resolve', hostname: 'dsh-resolve.matrixboard.cn',
+    version: 1, installationId: 'r', subdomain: 'dsh-resolve', hostname: 'dsh-resolve.aimobile.top',
     tunnelId: TUNNEL_ID, credentialsFile: path.join(noCertHome, '.cloudflared', `${TUNNEL_ID}.json`),
     configFile, port: 3081, dnsOk: true,
   }));
   const stateOnly = resolveProvisioner({
-    tunnelCfg: { baseDomain: 'matrixboard.cn' }, stateFile, homeDir: noCertHome, log: () => {},
+    tunnelCfg: { baseDomain: 'aimobile.top' }, stateFile, homeDir: noCertHome, log: () => {},
   });
   check('没有 cert.pem 但有本机状态 → 只读状态（不再掉回随机地址）', stateOnly?.kind === 'state' && stateOnly.configured === true, stateOnly?.kind);
   const emptyHome = path.join(tmp, 'empty-home');
   fs.mkdirSync(emptyHome, { recursive: true });
   const nothing = resolveProvisioner({
-    tunnelCfg: { baseDomain: 'matrixboard.cn' }, stateFile: path.join(tmp, 'empty', 'tunnel.json'), homeDir: emptyHome, log: () => {},
+    tunnelCfg: { baseDomain: 'aimobile.top' }, stateFile: path.join(tmp, 'empty', 'tunnel.json'), homeDir: emptyHome, log: () => {},
   });
   check('什么凭据都没有 → null（保持 Quick Tunnel）', nothing === null, String(nothing));
   check('cloudflare 形态工厂仍只认齐备凭据', createProvisioner({ apiToken: '', accountId: '' }, { stateFile: path.join(tmp, 'x.json') }) === null);
@@ -489,12 +489,12 @@ console.log('\n10) REST：凭据结论进 summary，reset 回环-only 且幂等\
   fs.writeFileSync(path.join(home, '.cloudflared', `${TUNNEL_ID}.json`), '{}', { mode: 0o600 });
   const stateFile = path.join(home, 'tunnel-named.json');
   fs.writeFileSync(stateFile, JSON.stringify({
-    version: 1, installationId: 'rest', subdomain: 'dsh-restaddr', hostname: 'dsh-restaddr.matrixboard.cn',
+    version: 1, installationId: 'rest', subdomain: 'dsh-restaddr', hostname: 'dsh-restaddr.aimobile.top',
     tunnelId: TUNNEL_ID, credentialsFile: path.join(home, '.cloudflared', `${TUNNEL_ID}.json`),
     configFile: path.join(home, 'tunnel-config.yml'), port: 3081, dnsOk: true, account: ACCOUNT,
   }));
   const prov = new LocalProvisioner({
-    baseDomain: 'matrixboard.cn', stateFile, configFile: path.join(home, 'tunnel-config.yml'), homeDir: home,
+    baseDomain: 'aimobile.top', stateFile, configFile: path.join(home, 'tunnel-config.yml'), homeDir: home,
     log: () => {}, run: async () => 'INF ok',
     probe: async () => ({ ok: true, kind: 'CNAME', records: [`${TUNNEL_ID}.cfargotunnel.com`] }),
     verifyAccess: async () => ({ state: 'zone-missing', blocking: true, hint: '当前登录的账号里看不到这个域名' }),

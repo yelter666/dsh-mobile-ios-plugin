@@ -28,7 +28,7 @@ function seedState(dir, over = {}) {
     version: 1,
     installationId: 'abc',
     subdomain: 'dsh-test',
-    hostname: 'dsh-test.matrixboard.cn',
+    hostname: 'dsh-test.aimobile.top',
     tunnelId: TUNNEL_ID,
     credentialsFile: path.join(dir, 'cred.json'),
     configFile: path.join(dir, 'tunnel-config.yml'),
@@ -45,6 +45,7 @@ function seedState(dir, over = {}) {
 function makeProvisioner(stateFile, probe) {
   const dir = path.dirname(stateFile);
   return new LocalProvisioner({
+    baseDomain: 'aimobile.top',
     stateFile,
     configFile: path.join(dir, 'tunnel-config.yml'),
     homeDir: dir,

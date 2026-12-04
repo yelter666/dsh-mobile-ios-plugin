@@ -214,11 +214,11 @@ const prov = new LocalProvisioner({
   env: { HOME: fakeHome, USERPROFILE: fakeHome, PATH: '' },
   homeDir: fakeHome,
   stateFile: null,
-  baseDomain: 'matrixboard.cn',
+  baseDomain: 'aimobile.top',
 });
 check('开通器按发现链解析出组件目录里的绝对路径',
   prov.notConfiguredDetail.includes(fakeBin), prov.notConfiguredDetail);
-check('开通文案带上实际域名（不再写死）', prov.notConfiguredDetail.includes('matrixboard.cn'));
+check('开通文案带上实际域名（不再写死）', prov.notConfiguredDetail.includes('aimobile.top'));
 const elsewhere = path.join(tmp, 'installed-elsewhere');
 writeFileSync(elsewhere, 'x', { mode: 0o700 });
 prov.useExecutable(elsewhere);

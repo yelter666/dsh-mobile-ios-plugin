@@ -10,6 +10,14 @@
         port: 3081
         # 局域网监听：绑定 0.0.0.0，手机经 LAN IP 直连（网关日志会打印「手机端填这个地址」）
         allowLan: true
+        # Host 白名单：WS 升级会校验 Host 头。matrixboard.cn 已迁到境内 DNS 做备案，
+        # 固定地址改挂 aimobile.top；不在这里加，REST 通了但 WS 会被 4003 拒绝。
+        hostSuffixes:
+          - aimobile.top
+        # 开通器也需要同一个域名：否则它会认为状态文件里的新地址「不属于当前域名」，
+        # 反复重写地址并重启隧道（日志里的 tunnel stop/start 循环）。
+        tunnel:
+          baseDomain: aimobile.top
         # 设备注册表落盘：配对跨宿主重启保留，手机不用反复重配。
         # 不写则插件默认落 ~/.dsh/mobile-access/dsh-mobile-ios-devices.json（推荐）
         # pairingFile: /绝对路径/可选/.dsh/mobile-access/dsh-mobile-ios-devices.json

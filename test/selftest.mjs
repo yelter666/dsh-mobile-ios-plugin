@@ -53,6 +53,28 @@ check('summary 含展示字段且无敏感字段', summary.body?.adapter === 'mo
   && !('token' in summary.body) && !('credentials' in summary.body), JSON.stringify(summary.body));
 check('summary 带 CORS 头', String(health.headers?.['access-control-allow-origin'] ?? '') === '*'
   && String(summary.headers?.['access-control-allow-origin'] ?? '') === '*', JSON.stringify(summary.headers ?? {}));
+// 面板调改方案（2026-12-02）新增字段：只增不改，旧字段语义冻结。
+check('summary 带 maxDevicesSource/lastSeenAt/account/push（方案 §5.1）',
+  // 上限来源：网关总是装配权益内核 → entitlement；'legacy' 只在极简宿主下出现。
+  summary.body?.pairing?.maxDevicesSource === 'entitlement'
+  && 'account' in summary.body && 'push' in summary.body
+  && Array.isArray(summary.body?.pairing?.devices)
+  && summary.body.pairing.devices.every((d) => 'lastSeenAt' in d),
+  JSON.stringify({ source: summary.body?.pairing?.maxDevicesSource, account: !!summary.body?.account, push: summary.body?.push }));
+check('summary.account.desktop.overQuota 三态中恒为 null（权威源在手机端，方案 §9 D1）',
+  summary.body?.account?.desktop?.overQuota === null, JSON.stringify(summary.body?.account?.desktop));
+// 契约扩展（方案 §5.4）：capabilities 必须**仍是字符串数组**（老客户端按数组消费），
+// 能力位另开 features 对象。这条断言专门防「把数组改成对象」这类致命回归。
+const meta = await httpJson({ port, path: '/mobile/v1/meta/contract' });
+check('meta/contract capabilities 仍为字符串数组', meta.status === 200
+  && Array.isArray(meta.body?.capabilities)
+  && meta.body.capabilities.every((c) => typeof c === 'string'),
+  JSON.stringify(meta.body?.capabilities));
+check('meta/contract features.push=false（中继未上线）+ minAppVersion 为字符串',
+  meta.body?.features?.push === false
+  && meta.body?.features?.approval === true
+  && typeof meta.body?.minAppVersion === 'string',
+  JSON.stringify({ features: meta.body?.features, min: meta.body?.minAppVersion }));
 const preflight = await httpJson({
   port, method: 'OPTIONS', path: '/mobile/v1/pairing/code',
   headers: { origin: 'app://dsh', 'access-control-request-method': 'POST' },
@@ -197,6 +219,14 @@ check('握手成功且 ready 含 gen/caps', Boolean(ready.json?.gen) && Array.is
 const renamedSummary = await httpJson({ port, path: '/mobile/v1/desktop/summary' });
 check('hello 全称已同步到桌面设备清单', renamedSummary.body?.pairing?.devices?.some((d) => d.deviceName === fullDeviceName),
   JSON.stringify(renamedSummary.body?.pairing?.devices));
+// 方案 §5.1：离线设备要显示「多久没来了」。hello 必须刷新 lastSeenAt 且是合法 ISO。
+{
+  const d = renamedSummary.body?.pairing?.devices?.find((x) => x.deviceName === fullDeviceName);
+  const seen = d?.lastSeenAt;
+  check('hello 后 lastSeenAt 为合法 ISO 且不早于配对时间',
+    typeof seen === 'string' && !Number.isNaN(Date.parse(seen))
+    && Date.parse(seen) >= Date.parse(d?.createdAt ?? 0), JSON.stringify({ lastSeenAt: seen, createdAt: d?.createdAt }));
+}
 const genFirst = ready.json.gen;
 
 // ---- 7. 事件流与 seq ----

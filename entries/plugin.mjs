@@ -14,7 +14,7 @@ import { createMuxHost } from '../src/adapter/mux-host.mjs';
 import { createCordisHost } from '../src/adapter/cordis-host.mjs';
 import { resolveProvisioner, defaultTunnelStateFile } from '../src/provision-select.mjs';
 import { createDevDeviceSource } from '../src/dev-devices.mjs';
-import { DISTRIBUTION_TUNNEL } from '../src/distribution-config.mjs';
+import { DISTRIBUTION_TUNNEL, DISTRIBUTION_PUSH } from '../src/distribution-config.mjs';
 import { PLUGIN_VERSION } from '../src/version.mjs';
 
 export const name = 'dsh-mobile-ios';
@@ -169,6 +169,17 @@ export function apply(ctx = {}, config = {}) {
         log,
       }),
       graceDays: Number(config.graceDays || process.env.DSH_GRACE_DAYS || 16),
+      // 推送中继（Phase B）：地址可随插件分发，凭据只在 Worker secret。
+      // endpoint 为空 → features.push=false，面板隐藏通知分区（与上线前一致）。
+      pushFile: config.pushFile
+        || process.env.DSH_PUSH_FILE
+        || path.join(os.homedir(), '.dsh', 'mobile-access', 'push.json'),
+      pushEndpoint: config.pushEndpoint
+        || process.env.DSH_PUSH_RELAY
+        || DISTRIBUTION_PUSH.endpoint,
+      pushRelayToken: config.pushRelayToken
+        || process.env.DSH_PUSH_RELAY_TOKEN
+        || DISTRIBUTION_PUSH.relayToken,
       // 插件形态默认开隧道自动重拉（sidecar/dev 形态不开，避免测试时空转）
       tunnelAutoRestart: config.autoRestart !== undefined ? Boolean(config.autoRestart) : true,
       // 隧道可执行文件发现链（见 resolveCloudflared）；显式 config.tunnelBin 优先

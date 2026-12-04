@@ -19,6 +19,7 @@
 
 import fs from 'node:fs';
 import os from 'node:os';
+import { DEFAULT_BASE_DOMAIN } from './base-domain.mjs';
 import path from 'node:path';
 import { createProvisioner } from './cloudflare.mjs';
 
@@ -34,7 +35,7 @@ import { createProvisioner } from './cloudflare.mjs';
 export function resolveProvisioner({
   tunnelCfg = {}, stateFile = null, hostId = null, log = () => {}, homeDir = os.homedir(),
 } = {}) {
-  const baseDomain = tunnelCfg.baseDomain || process.env.DSH_TUNNEL_BASE_DOMAIN || 'matrixboard.cn';
+  const baseDomain = tunnelCfg.baseDomain || DEFAULT_BASE_DOMAIN;
   const common = {
     baseDomain,
     homeDir,

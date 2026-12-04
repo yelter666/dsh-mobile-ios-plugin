@@ -8,6 +8,7 @@ import { resolveProvisioner } from '../src/provision-select.mjs';
 import { createDevDeviceSource } from '../src/dev-devices.mjs';
 import { createMockHost } from '../src/adapter/mock-host.mjs';
 import { createMuxHost } from '../src/adapter/mux-host.mjs';
+import { DEFAULT_BASE_DOMAIN } from '../src/base-domain.mjs';
 
 const args = Object.fromEntries(
   process.argv.slice(2).map((a) => {
@@ -43,7 +44,7 @@ const provisioner = resolveProvisioner({
     apiToken: args['cf-token'] || process.env.DSH_CF_API_TOKEN,
     accountId: args['cf-account'] || process.env.DSH_CF_ACCOUNT_ID,
     zoneId: args['cf-zone'] || process.env.DSH_CF_ZONE_ID,
-    baseDomain: args['tunnel-domain'] || process.env.DSH_TUNNEL_BASE_DOMAIN || 'matrixboard.cn',
+    baseDomain: args['tunnel-domain'] || DEFAULT_BASE_DOMAIN,
     prefix: args['tunnel-prefix'] || 'dsh',
     endpoint: args['tunnel-endpoint'] || process.env.DSH_TUNNEL_ENDPOINT,
     enrollToken: args['tunnel-enroll'] || process.env.DSH_TUNNEL_ENROLL_TOKEN,
@@ -78,7 +79,7 @@ const gw = await createGateway({
       apiToken: args['cf-token'] || process.env.DSH_CF_API_TOKEN,
       accountId: args['cf-account'] || process.env.DSH_CF_ACCOUNT_ID,
       zoneId: args['cf-zone'] || process.env.DSH_CF_ZONE_ID,
-      baseDomain: args['tunnel-domain'] || process.env.DSH_TUNNEL_BASE_DOMAIN || 'matrixboard.cn',
+      baseDomain: args['tunnel-domain'] || DEFAULT_BASE_DOMAIN,
       prefix: args['tunnel-prefix'] || 'dsh',
       endpoint: args['tunnel-endpoint'] || process.env.DSH_TUNNEL_ENDPOINT,
       enrollToken: args['tunnel-enroll'] || process.env.DSH_TUNNEL_ENROLL_TOKEN,

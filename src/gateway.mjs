@@ -9,7 +9,7 @@ import { fail, isSupportedProtocol, PROTOCOL_VERSION, newId } from './protocol.m
 const IDEMPOTENCY_TTL_MS = 10 * 60 * 1000;
 
 export class GatewayCore {
-  constructor({ host, pairing, log = () => {}, now = () => Date.now(), eventLog } = {}) {
+  constructor({ host, pairing, log = () => {}, now = () => Date.now(), eventLog, onPublish = null } = {}) {
     if (!host) throw new Error('GatewayCore 需要 host 适配器');
     if (!pairing) throw new Error('GatewayCore 需要 pairing 服务');
     this.host = host;
@@ -22,6 +22,9 @@ export class GatewayCore {
     this.gen = `gen_${crypto.randomBytes(3).toString('hex')}`;
     this.unsubscribe = null;
     this.startedAt = null;
+    // 旁路钩子：推送/统计等"看见了但不该影响主流程"的消费者走这里。
+    // 回调内部必须自行兜错——这里不再包一层 try，避免掩盖实现方的 bug。
+    this.onPublish = typeof onPublish === 'function' ? onPublish : null;
   }
 
   start() {
@@ -114,6 +117,10 @@ export class GatewayCore {
     const frame = this.events.append({ taskId, kind, data, at });
     for (const s of this.sessions.values()) {
       if (s.ready) s.send(frame);
+    }
+    // 扇出之后再触发旁路：即使推送链路卡住/抛错，也不能影响已发出去的帧。
+    if (this.onPublish) {
+      try { this.onPublish(frame); } catch (err) { this.log(`core  onPublish 异常（已忽略）：${err.message}`); }
     }
     return frame;
   }

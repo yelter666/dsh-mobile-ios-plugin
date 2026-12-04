@@ -432,7 +432,7 @@ showCredentialHelpModal({
   hint: '当前登录的账号里看不到这个域名',
   certAccountName: "815353729@qq.com's Account",
   certAccountId: 'bb53f02d73b7b0722fca9cbe23bdf10f',
-  zoneName: 'matrixboard.cn',
+  zoneName: 'aimobile.top',
   zoneStatus: 'active',
 });
 modal = lastModal();
@@ -455,7 +455,7 @@ showCredentialHelpModal({
   blocking: true,
   hint: '证书授权的是另一个域名，不是当前的固定地址域名',
   certZoneName: 'example.com',
-  zoneName: 'matrixboard.cn',
+  zoneName: 'aimobile.top',
 });
 modal = lastModal();
 check('授权错域名时列出证书真正授权的域名', findByText(modal, 'example.com').length > 0);

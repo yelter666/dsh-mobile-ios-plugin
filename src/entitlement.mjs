@@ -205,6 +205,7 @@ function devSnapshot() {
     updatedAt: null,
     remoteAllowed: true,
     devBypass: true,
+    limits: { maxDesktops: 3, maxPhones: 5 },
   };
 }
 
@@ -227,8 +228,16 @@ export function createEntitlement({
   clock = () => Date.now(),
   devDevices = [],
   log = () => {},
+  // 设备配额（2026-12-02 用户裁定）：手机连接数 free 2 / pro 5。
+  // maxPhones 是面板「已连/总数」的唯一来源；maxDesktops 为多桌面预留，
+  // 当前不参与面板展示（插件只管手机连接数，保持原有语义）。
+  limits: limitsOverride = null,
 } = {}) {
   let state = null;
+  const limitsFor = (tier) => limitsOverride ?? {
+    maxDesktops: tier === 'pro' ? 3 : 1,
+    maxPhones: tier === 'pro' ? 5 : 2,
+  };
 
   /**
    * 白名单取值：数组或函数。任何异常都退回空表——
@@ -316,12 +325,15 @@ export function createEntitlement({
       updatedAt: s.updatedAt ?? null,
       devBypass: false,
     };
-    if (base.status === 'lifetime') return { ...base, tier: 'pro', remoteAllowed: true };
+    if (base.status === 'lifetime') return { ...base, tier: 'pro', remoteAllowed: true, limits: limitsFor('pro') };
     const until = ms(base.status === 'grace' ? base.graceUntil : base.expiresAt);
     if (base.tier !== 'pro' || until === null || until <= now) {
-      return { ...base, tier: 'free', status: base.status === 'none' ? 'none' : 'expired', remoteAllowed: false };
+      return {
+        ...base, tier: 'free', status: base.status === 'none' ? 'none' : 'expired',
+        remoteAllowed: false, limits: limitsFor('free'),
+      };
     }
-    return { ...base, tier: 'pro', remoteAllowed: true };
+    return { ...base, tier: 'pro', remoteAllowed: true, limits: limitsFor('pro') };
   };
 
   /** 收下一笔交易。验签不通过就抛 4031，绝不落盘。 */

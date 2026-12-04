@@ -53,7 +53,7 @@ function fakeCloudflare() {
         return json({ success: true, result: { id: 'dns1' } });
       }
       if (url.includes('/zones')) {
-        return json({ success: true, result: [{ id: 'zone1', name: 'matrixboard.cn', status: 'active' }] });
+        return json({ success: true, result: [{ id: 'zone1', name: 'aimobile.top', status: 'active' }] });
       }
       return json({ success: true, result: {} });
     },
@@ -75,6 +75,7 @@ console.log('\n固定地址开通器运行时重判回归\n');
 
 const cf = fakeCloudflare();
 const mkProv = () => new CloudflareProvisioner({
+  baseDomain: 'aimobile.top',
   apiToken: 'cf-token', accountId: 'acc_1', seed: 'rebuild-test',
   stateFile, fetchImpl: cf.fetchImpl,
   probe: async () => ({ ok: true, kind: 'CNAME', records: ['tun_x.cfargotunnel.com'] }),
@@ -113,9 +114,9 @@ try {
 
   // hostAllow 形状：重建时 suffixes 必须并入自有域名（WS 握手白名单靠它）
   const allowBase = makeHostAllow(['trycloudflare.com']);
-  const allowRebuilt = makeHostAllow(['trycloudflare.com', 'matrixboard.cn']);
-  check('基础白名单不含自有域名', !allowBase('dsh-x.matrixboard.cn'));
-  check('重建后白名单含自有域名', allowRebuilt('dsh-x.matrixboard.cn'));
+  const allowRebuilt = makeHostAllow(['trycloudflare.com', 'aimobile.top']);
+  check('基础白名单不含自有域名', !allowBase('dsh-x.aimobile.top'));
+  check('重建后白名单含自有域名', allowRebuilt('dsh-x.aimobile.top'));
 
   // 授权完成自动重判：登录 ok + 当前 quick → 重建一次
   const gw2 = await createGateway({

@@ -11,6 +11,7 @@ import { TicketStore, attachWebSocket } from './ws.mjs';
 import { createRestRouter } from './rest.mjs';
 import { createEntitlement } from './entitlement.mjs';
 import { TunnelManager } from './tunnel.mjs';
+import { createPushService, notificationForFrame } from './push.mjs';
 
 const PORT_FALLBACK = 8;
 
@@ -108,6 +109,13 @@ export async function createGateway({
   devDevices = [],
   // 宽限期上限（天）。App Store Connect 侧设 16 天，这里必须 ≥ 它，否则会提前断供。
   graceDays = 16,
+  // 推送中继（Phase B）：endpoint 为 null = 未配置，面板隐藏「手机通知」整块。
+  // 状态文件只存 capabilityToken/previewKey，不存 apnsToken（见 push.mjs 顶部）。
+  pushFile = null,
+  pushEndpoint = null,
+  pushRelayToken = null,
+  // 推送服务注入（测试用；生产不传，走 createPushService 默认实现）
+  pushService = null,
 } = {}) {
   if (!host) throw new Error('createGateway 需要 host 适配器');
 
@@ -139,9 +147,29 @@ export async function createGateway({
     kind: { value: host.kind },
   });
 
-  const pairing = new PairingService({ log, file: pairingFile });
+  // 手机连接上限由权益决定（free 2 / pro 5）。用 getter 而不是启动时取值：
+  // 订阅在运行中变化（购买/到期）后立刻生效，不需要重启网关或重建配对服务。
+  // 权益内核在下面才构造，所以这里先留引用。
+  let entitlementRef = null;
+  const pairing = new PairingService({
+    log,
+    file: pairingFile,
+    maxDevices: () => entitlementRef?.snapshot?.()?.limits?.maxPhones,
+  });
   const tickets = new TicketStore();
-  const core = new GatewayCore({ host: hostView, pairing, log });
+  // 推送服务在权益之后才构造（要用 hostName），这里先留引用给 onPublish 闭包。
+  let pushRef = null;
+  const core = new GatewayCore({
+    host: hostView,
+    pairing,
+    log,
+    onPublish: (frame) => {
+      const job = notificationForFrame(frame);
+      if (!job || !pushRef) return;
+      // 尽力而为：失败只记日志，绝不让推送把事件扇出拖住。
+      Promise.resolve(pushRef.notify(job)).catch((err) => log(`push  notify 异常（已忽略）：${err.message}`));
+    },
+  });
 
   // 隧道（GW-8）：地址漂移必须广播，否则客户端会一直连旧域名。
   const tunnel = new TunnelManager({
@@ -183,6 +211,19 @@ export async function createGateway({
   // 权益内核：Apple 交易是唯一事实源，网关自己记账（见 entitlement.mjs 顶部）。
   // 注入优先（测试造真证书链）；默认实现只看选项，不偷偷读用户 home。
   const entitlementStore = entitlement || createEntitlement({ file: entitlementFile, graceDays, log, devDevices });
+  entitlementRef = entitlementStore; // 供上面的 maxDevices getter 读取
+
+  // 推送中继客户端：endpoint 未配置时 configured=false，面板隐藏通知分区。
+  // 注册/上报都是旁路，任何失败只影响推送本身。
+  pushRef = pushService || createPushService({
+    file: pushFile,
+    endpoint: pushEndpoint,
+    relayToken: pushRelayToken,
+    log,
+    desktopName: () => {
+      try { return hostView.info().hostName || ''; } catch { return ''; }
+    },
+  });
 
   const config = {
     dev,
@@ -190,6 +231,7 @@ export async function createGateway({
     adapterKind: host.kind,
     // 权益内核是网关唯一可信的订阅判定源；remoteGate 决定此刻要不要拦远程
     entitlement: entitlementStore,
+    push: pushRef,
     remoteGate,
     graceDays,
     wsStats: () => ws.stats(),
@@ -265,7 +307,7 @@ export async function createGateway({
       : { status: 402, code: 4030, message: '远程连接需要 DSH Pro' };
   };
 
-  const ws = attachWebSocket(server, { core, pairing, tickets, log, hostAllow, gateRemote: gateRemoteUpgrade });
+  const ws = attachWebSocket(server, { core, pairing, tickets, log, hostAllow, gateRemote: gateRemoteUpgrade, push: pushRef });
 
   let listening = null;
 

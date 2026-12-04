@@ -12,6 +12,8 @@
 //      唯一正确的动作是用持有该域名的账号重跑 `cloudflared tunnel login`，
 //      重装插件、改 NS、重启宿主都无效——这一点必须写在提示里。
 
+import { DEFAULT_BASE_DOMAIN } from './base-domain.mjs';
+
 /** codeflared 的错误码含义（只收录会被我们误判成「网络问题」的几种）。 */
 const CREDENTIAL_CODES = new Set([10000, 1001, 1003, 1004, 9109]);
 
@@ -54,7 +56,7 @@ function looksLikeZoneIssue(text) {
  * @param {string|null} [opts.exe] 实际使用的 cloudflared 路径/名字
  * @returns {{ message: string, detail: string, reason: string, code: number|null }}
  */
-export function explainTunnelFailure(err, { baseDomain = 'matrixboard.cn', operation = 'route-dns', accountName = null, exe = 'cloudflared' } = {}) {
+export function explainTunnelFailure(err, { baseDomain = DEFAULT_BASE_DOMAIN, operation = 'route-dns', accountName = null, exe = 'cloudflared' } = {}) {
   const parsed = parseCloudflaredFailure(err?.message || err);
   const raw = parsed.stderr || parsed.first;
   const codeText = parsed.code !== null ? `code: ${parsed.code}${parsed.reason ? `, reason: ${parsed.reason}` : ''}` : null;

@@ -1,0 +1,41 @@
+# dsh-push-relay —— 部署描述
+#
+# 别手敲这串命令了：tools/deploy-push-relay.sh 会按顺序做完
+#   KV 建命名空间 → 回填 id → 写 4 个 secret → deploy → 绑域名 → 回填插件配置
+# 只需要先 `npx wrangler login`（或在环境里给 CLOUDFLARE_API_TOKEN）。
+#
+# 手动部署（顺序不能反）：
+#   1) wrangler kv namespace create DEVICES   → 把 id 填到下面
+#   2) wrangler secret put APNS_TEAM_ID / APNS_KEY_ID / APNS_PRIVATE_KEY
+#      （PRIVATE_KEY 是 .p8 全文，含 BEGIN/END 行）
+#   3) 可选：wrangler secret put RELAY_TOKEN   → 与网关 pushRelayToken 一致
+#   4) wrangler deploy
+#
+# 分发场景务必绑自有域名：workers.dev 在国内被 DNS 污染，
+# 手机/桌面端会随机失败（与 services/tunnel-enroll 同一个坑）。
+
+name = "dsh-push-relay"
+main = "src/worker.mjs"
+compatibility_date = "2026-11-20"
+
+# 自定义域名：workers.dev 在国内被 DNS 污染，必须走自有域名。
+# 注意：必须放在 [vars] / [[kv_namespaces]] 之前，否则会被 TOML 解析成 vars.routes。
+routes = [
+  { pattern = "push.aimobile.top", custom_domain = true }
+]
+# 只走自有域名，关掉 workers.dev / preview URLs（国内被 DNS 污染且没必要暴露）
+workers_dev = false
+preview_urls = false
+
+# 设备注册与去重/限频全部落 KV（单命名空间，前缀区分 cap:/dev:/evt:/rl:/env:）
+[[kv_namespaces]]
+binding = "DEVICES"
+id = "7fd5b5c567c844a9ab1b33535105d344"
+
+[vars]
+# auto = production 优先、BadDeviceToken 时回退 sandbox。
+# 这样 Xcode ⌘R 的 Debug 包（sandbox 令牌）和 TestFlight 包（production 令牌）
+# 可以共用同一个中继；写死单环境必然有一边永远收不到。
+APNS_ENVIRONMENT = "auto"
+# 与 App 的 bundle id 一致，否则 APNs 直接 BadTopic
+APNS_TOPIC = "com.yelter.dshmobile"

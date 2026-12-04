@@ -191,16 +191,17 @@ console.log('\n▶ 借鉴（2026-11-18 面板 60 台事故）：installId 去重
   catch (err) { check('旧凭证被覆盖后失效（4001）', err.code === 4001, `code=${err.code}`); }
   check('新凭证可用', svc.verify(second.deviceToken).deviceId === second.deviceId);
 
-  // 上限 2 台（2026-11-26 收敛）：第 3 台挤掉最旧的，被挤手机下次请求收到 4009 重新配对
+  // 上限 2 台（2026-12-02 起改为「满员拒绝」）：第 3 台回 5180，不再挤掉最旧的。
+  // 静默踢人会让用户在旧机上莫名 4009，把「换设备」变成一次事故。
   const tokens = { ins_dup: second.deviceToken };
   tokens.ins_2 = pair('ins_2', '手机2').deviceToken;
   check('满 2 台', svc.stats().activeDevices === 2, JSON.stringify(svc.stats()));
-  pair('ins_3', '手机3');
-  check('第 3 台入表后仍 2 台活跃', svc.stats().activeDevices === 2, JSON.stringify(svc.stats()));
-  try { svc.verify(tokens.ins_dup); check('最旧设备被挤掉', false, 'ins_dup 的 token 仍有效'); }
-  catch (err) { check('最旧设备被挤掉（4009）', err.code === 4009, `code=${err.code}`); }
-  check('其余设备不受影响', svc.verify(tokens.ins_2).deviceName === '手机2');
-  check('撤销记录保留做 audit', svc.devices.size >= 3, String(svc.devices.size));
+  let limitErr = null;
+  try { pair('ins_3', '手机3'); } catch (err) { limitErr = err; }
+  check('第 3 台被拒（5180）', limitErr?.code === 5180, `code=${limitErr?.code}`);
+  check('被拒后仍 2 台活跃', svc.stats().activeDevices === 2, JSON.stringify(svc.stats()));
+  check('原设备不受影响（不再静默挤掉）', svc.verify(tokens.ins_dup).deviceName === '反复重装的手机');
+  check('另一台也不受影响', svc.verify(tokens.ins_2).deviceName === '手机2');
 
   // 面板设备清单：真实活跃设备 + 展示名，绝不带凭证哈希 / installId
   const listed = svc.listDevices();

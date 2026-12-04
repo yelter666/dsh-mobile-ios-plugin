@@ -1,16 +1,16 @@
-// worker.mjs — matrixboard.cn 固定地址开通服务（Cloudflare Workers，产品形态）
+// worker.mjs — aimobile.top 固定地址开通服务（Cloudflare Workers，产品形态）
 //
 // 合约（与 gateway/src/cloudflare.mjs 的 HostedProvisioner 一一对应）：
 //   POST /v1/tunnel
 //   Authorization: Bearer <enrollToken>
 //   { "hostId": "host_cordis", "port": 3081, "subdomain": "dsh-xxxx"|null }
-//   → 200 { "hostname": "dsh-xxxx.matrixboard.cn", "tunnelId": "...", "token": "eyJ..." }
+//   → 200 { "hostname": "dsh-xxxx.aimobile.top", "tunnelId": "...", "token": "eyJ..." }
 //   → 401/400/409/429 { "message": "..." }（HostedProvisioner 会把 message 原样展示）
 //
 // 安全边界（与 docs/product/DSH-mobile_固定地址开通方案.md §1 一致）：
 //   · zone 级 API Token 只存在于本 Worker 的 secret（CF_API_TOKEN），主机侧永远拿不到；
 //   · 主机只落一份 0600 状态文件（tunnel token + 固定域名），泄露只影响单台机器；
-//   · 主机侧对返回 hostname 做越界校验（必须 .matrixboard.cn 结尾），Worker 侧不可能越权，
+//   · 主机侧对返回 hostname 做越界校验（必须 .aimobile.top 结尾），Worker 侧不可能越权，
 //     但仍以 BASE_DOMAIN 拼接，绝不透传任何客户端提供的域名；
 //   · enroll token 是分发凭证（可随插件内置）：泄露后果只是「别人能在你的域名下开自己的隧道」，
 //     用限速 + 撤销（更新 ENROLL_TOKENS secret）兜底，不给写权限、不给读权限。
@@ -86,7 +86,7 @@ async function cfApi(fetchImpl, apiToken, method, pathname, body) {
  */
 export function createEnrollHandler(env, { fetchImpl = globalThis.fetch } = {}) {
   const rateLimit = makeRateLimiter();
-  const baseDomain = String(env.BASE_DOMAIN || 'matrixboard.cn').replace(/^\./, '').toLowerCase();
+  const baseDomain = String(env.BASE_DOMAIN || 'aimobile.top').replace(/^\./, '').toLowerCase();
   const prefix = String(env.PREFIX || 'dsh').toLowerCase();
   const enrollTokens = String(env.ENROLL_TOKENS || '')
     .split(',').map((t) => t.trim()).filter(Boolean);

@@ -59,7 +59,7 @@ function tmpState(name) {
  * 假 Cloudflare：内部维护一份最小状态（tunnel 是否已建、DNS 记录是否存在），
  * 记录每次调用，并允许按需注入错误。真实 API 的 envelope（success/errors/result）照抄。
  */
-function fakeCloudflare({ zones = [{ id: 'zone_1', name: 'matrixboard.cn', status: 'active' }], existingTunnel = null, existingDns = [], failOn = null } = {}) {
+function fakeCloudflare({ zones = [{ id: 'zone_1', name: 'aimobile.top', status: 'active' }], existingTunnel = null, existingDns = [], failOn = null } = {}) {
   const calls = [];
   let tunnel = existingTunnel;
   let dns = [...existingDns];
@@ -131,7 +131,7 @@ try {
   const prov = new CloudflareProvisioner({
     apiToken: 'cf-api-token',
     accountId: 'acc_1',
-    baseDomain: 'matrixboard.cn',
+    baseDomain: 'aimobile.top',
     seed: 'install-abc',
     stateFile,
     fetchImpl: cf.fetchImpl,
@@ -139,7 +139,7 @@ try {
   });
 
   const first = await prov.ensure({ port: 3081 });
-  check('返回固定地址', /^https:\/\/dsh-[0-9a-f]{10}\.matrixboard\.cn$/.test(first.url), first.url);
+  check('返回固定地址', /^https:\/\/dsh-[0-9a-f]{10}\.aimobile\.top$/.test(first.url), first.url);
   check('首次为新建', first.created === true);
   check('hostname 与 url 一致', first.url === `https://${first.hostname}`);
 
@@ -201,6 +201,7 @@ try {
   const cf2 = fakeCloudflare({ existingTunnel: { id: 'tun_1', name: first.hostname.split('.')[0], remote_config: true, deleted_at: null } });
   const prov2 = new CloudflareProvisioner({
     apiToken: 'cf-api-token', accountId: 'acc_1', seed: 'install-abc',
+    baseDomain: 'aimobile.top',
     stateFile: tmpState('cf-recover'), fetchImpl: cf2.fetchImpl,
       probe: async () => ({ ok: true, kind: 'CNAME', records: ['tun_1.cfargotunnel.com'] }),
   });
@@ -219,6 +220,7 @@ try {
   {
     const failing = fakeCloudflare({ failOn: { method: 'POST', pathIncludes: '/cfd_tunnel', status: 403, message: 'Authentication error' } });
     const p = new CloudflareProvisioner({
+      baseDomain: 'aimobile.top',
       apiToken: 'bad', accountId: 'acc_1', seed: 'seed-x', stateFile: tmpState('cf-fail'), fetchImpl: failing.fetchImpl,
       probe: async () => ({ ok: true, kind: 'CNAME', records: ['tun_1.cfargotunnel.com'] }),
     });
@@ -233,8 +235,9 @@ try {
   }
 
   {
-    const inactive = fakeCloudflare({ zones: [{ id: 'zone_1', name: 'matrixboard.cn', status: 'pending' }] });
+    const inactive = fakeCloudflare({ zones: [{ id: 'zone_1', name: 'aimobile.top', status: 'pending' }] });
     const p = new CloudflareProvisioner({
+      baseDomain: 'aimobile.top',
       apiToken: 't', accountId: 'acc_1', seed: 'seed-y', stateFile: tmpState('cf-zone'), fetchImpl: inactive.fetchImpl,
       probe: async () => ({ ok: true, kind: 'CNAME', records: ['tun_1.cfargotunnel.com'] }),
     });
@@ -250,6 +253,7 @@ try {
   {
     const localManaged = fakeCloudflare({ existingTunnel: { id: 'tun_local', name: deriveSubdomain('seed-z'), remote_config: false, deleted_at: null } });
     const p = new CloudflareProvisioner({
+      baseDomain: 'aimobile.top',
       apiToken: 't', accountId: 'acc_1', seed: 'seed-z', stateFile: tmpState('cf-local'), fetchImpl: localManaged.fetchImpl,
       probe: async () => ({ ok: true, kind: 'CNAME', records: ['tun_1.cfargotunnel.com'] }),
     });
@@ -272,19 +276,20 @@ try {
         ok: true,
         status: 200,
         text: async () => JSON.stringify({
-          hostname: 'dsh-abcdef1234.matrixboard.cn',
+          hostname: 'dsh-abcdef1234.aimobile.top',
           tunnelId: 'tun_remote',
           token: TOKEN,
         }),
       };
     };
     const p = new HostedProvisioner({
+      baseDomain: 'aimobile.top',
       endpoint: 'https://probe.example.com/', enrollToken: 'enroll-1', hostId: 'host_cordis',
       stateFile: tmpState('hosted'), fetchImpl,
       probe: async () => ({ ok: true, kind: 'CNAME', records: ['tun_remote.cfargotunnel.com'] }),
     });
     const r = await p.ensure({ port: 3081 });
-    check('hosted 返回固定地址', r.url === 'https://dsh-abcdef1234.matrixboard.cn', r.url);
+    check('hosted 返回固定地址', r.url === 'https://dsh-abcdef1234.aimobile.top', r.url);
     check('请求打到 /v1/tunnel', calls[0]?.url === 'https://probe.example.com/v1/tunnel', calls[0]?.url);
     check('enroll 凭证放 Bearer', calls[0]?.auth === 'Bearer enroll-1');
     check('上报端口与 hostId', calls[0]?.body?.port === 3081 && calls[0]?.body?.hostId === 'host_cordis');
@@ -298,7 +303,7 @@ try {
     fs.writeFileSync(stateFile, JSON.stringify({
       version: 1,
       subdomain: 'dsh-1f7361d2da',
-      hostname: 'dsh-1f7361d2da.matrixboard.cn',
+      hostname: 'dsh-1f7361d2da.aimobile.top',
       tunnelId: 'tun_old_local',
       credentialsFile: '/Users/x/.cloudflared/tun_old_local.json',
       port: 3081,
@@ -310,13 +315,14 @@ try {
         ok: true,
         status: 200,
         text: async () => JSON.stringify({
-          hostname: 'dsh-1f7361d2da.matrixboard.cn',
+          hostname: 'dsh-1f7361d2da.aimobile.top',
           tunnelId: 'tun_migrated',
           token: TOKEN,
         }),
       };
     };
     const p = new HostedProvisioner({
+      baseDomain: 'aimobile.top',
       endpoint: 'https://probe.example.com', enrollToken: 'enroll-1', hostId: 'host_cordis',
       stateFile, fetchImpl,
       probe: async () => ({ ok: true, kind: 'CNAME', records: ['tun_migrated.cfargotunnel.com'] }),
@@ -324,13 +330,14 @@ try {
     const cred = await p.credential({ port: 3081 });
     check('旧形态状态（无 token）不短路 → 重新开通', calls.length === 1, `calls=${calls.length}`);
     check('重新开通回传缓存的子域（地址不漂移）', calls[0]?.body?.subdomain === 'dsh-1f7361d2da', calls[0]?.body?.subdomain);
-    check('credential 返回新 token', cred.token === TOKEN && cred.hostname === 'dsh-1f7361d2da.matrixboard.cn');
+    check('credential 返回新 token', cred.token === TOKEN && cred.hostname === 'dsh-1f7361d2da.aimobile.top');
     const st = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
     check('状态文件补写 token 与新 tunnelId', st.token === TOKEN && st.tunnelId === 'tun_migrated');
   }
 
   {
     const p = new HostedProvisioner({
+      baseDomain: 'aimobile.top',
       endpoint: 'https://evil.example.com',
       enrollToken: 'e',
       stateFile: tmpState('hosted-bad'),
@@ -346,7 +353,7 @@ try {
       check('越界域名应拒绝', false, '竟然接受了 evil.com');
     } catch (err) {
       check('越界域名 → 4500', err.code === 4500, `code=${err.code}`);
-      check('提示说明域名越界', String(err.message).includes('matrixboard.cn'), err.message);
+      check('提示说明域名越界', String(err.message).includes('aimobile.top'), err.message);
     }
   }
 
@@ -385,14 +392,14 @@ try {
     const configFile = path.join(home, 'tunnel-config.yml');
     let probeCalls = 0;
     const p = new LocalProvisioner({
-      baseDomain: 'matrixboard.cn', prefix: 'dsh', seed: 'install-local',
+      baseDomain: 'aimobile.top', prefix: 'dsh', seed: 'install-local',
       stateFile, configFile, homeDir: home, run, log: () => {},
       probe: async () => { probeCalls += 1; return { ok: true, kind: 'CNAME', records: [`${tunnelId}.cfargotunnel.com`] }; },
     });
 
     check('有 cert.pem 即视为可开通', p.configured === true);
     const r = await p.ensure({ port: 3081 });
-    check('本地开通返回固定地址', /^https:\/\/dsh-[0-9a-f]{10}\.matrixboard\.cn$/.test(r.url), r.url);
+    check('本地开通返回固定地址', /^https:\/\/dsh-[0-9a-f]{10}\.aimobile\.top$/.test(r.url), r.url);
     check('本地开通标记新建', r.created === true);
     check('开通后做了公网解析自检', probeCalls === 1, `calls=${probeCalls}`);
     check('解析正常时无告警', r.dnsOk === true && r.warning === null, JSON.stringify({ dnsOk: r.dnsOk, warning: r.warning }));
@@ -419,7 +426,7 @@ try {
     check('端口变化后配置指向新端口', fs.readFileSync(configFile, 'utf8').includes('http://127.0.0.1:3082'));
 
     const noLogin = new LocalProvisioner({
-      baseDomain: 'matrixboard.cn', stateFile: path.join(home, 'x.json'),
+      baseDomain: 'aimobile.top', stateFile: path.join(home, 'x.json'),
       homeDir: path.join(home, 'nobody'), run: async () => '', log: () => {},
     });
     check('没有 cert.pem 不算可开通', noLogin.configured === false);
@@ -433,7 +440,7 @@ try {
     }
 
     const failing = new LocalProvisioner({
-      baseDomain: 'matrixboard.cn', seed: 'install-bad', stateFile: path.join(home, 'bad.json'),
+      baseDomain: 'aimobile.top', seed: 'install-bad', stateFile: path.join(home, 'bad.json'),
       homeDir: home, log: () => {},
       probe: async () => ({ ok: true, kind: 'CNAME', records: ['x'] }),
       run: async (args) => {
@@ -472,7 +479,7 @@ try {
       return 'INF Added CNAME';
     };
     const p = new LocalProvisioner({
-      baseDomain: 'matrixboard.cn', prefix: 'dsh', seed: 'install-pending',
+      baseDomain: 'aimobile.top', prefix: 'dsh', seed: 'install-pending',
       stateFile: path.join(home, 's.json'), configFile: path.join(home, 'c.yml'),
       homeDir: home, run, log: () => {},
       probe: async () => ({ ok: false, kind: null, records: [] }),
@@ -505,7 +512,7 @@ try {
     };
     // 解析「成功」，但目标不是本机隧道——典型的 DNS 篡改/劫持形态
     const p = new LocalProvisioner({
-      baseDomain: 'matrixboard.cn', prefix: 'dsh', seed: 'install-hijack',
+      baseDomain: 'aimobile.top', prefix: 'dsh', seed: 'install-hijack',
       stateFile: path.join(home, 's.json'), configFile: path.join(home, 'c.yml'),
       homeDir: home, run, log: () => {},
       probe: async () => ({ ok: true, kind: 'CNAME', records: ['evil-tunnel.cfargotunnel.com'] }),
@@ -519,7 +526,7 @@ try {
 
     // 修好 DNS（指回本机隧道）后，复查应自动恢复
     const healed = new LocalProvisioner({
-      baseDomain: 'matrixboard.cn', prefix: 'dsh', seed: 'install-hijack',
+      baseDomain: 'aimobile.top', prefix: 'dsh', seed: 'install-hijack',
       stateFile: path.join(home, 's.json'), configFile: path.join(home, 'c.yml'),
       homeDir: home, run, log: () => {},
       probe: async () => ({ ok: true, kind: 'CNAME', records: [`${tunnelId}.cfargotunnel.com`] }),
@@ -536,7 +543,7 @@ try {
       port: 3081,
       executable: FAKE_NAMED,
       mode: 'named',
-      resolveNamedTarget: async () => ({ hostname: 'dsh-local.matrixboard.cn', configFile: '/tmp/fake-config.yml' }),
+      resolveNamedTarget: async () => ({ hostname: 'dsh-local.aimobile.top', configFile: '/tmp/fake-config.yml' }),
       spawnImpl: (exe, args, opts) => {
         captured.push({ args, env: { ...opts.env } });
         const child = new EventEmitter();
@@ -558,7 +565,7 @@ try {
       && captured[0].args.indexOf('--no-autoupdate') < captured[0].args.indexOf('run'),
       JSON.stringify(captured[0]?.args));
     check('本地形态不注入 TUNNEL_TOKEN', !captured[0]?.env?.TUNNEL_TOKEN);
-    check('地址仍是固定域名', started.url === 'https://dsh-local.matrixboard.cn', started.url);
+    check('地址仍是固定域名', started.url === 'https://dsh-local.aimobile.top', started.url);
     await tunnel.stop();
   }
 
@@ -584,14 +591,14 @@ try {
       port: 3081,
       executable: FAKE_NAMED,
       mode: 'named',
-      resolveNamedTarget: async () => ({ hostname: 'dsh-abcdef1234.matrixboard.cn', token: TOKEN }),
+      resolveNamedTarget: async () => ({ hostname: 'dsh-abcdef1234.aimobile.top', token: TOKEN }),
       spawnImpl,
       log: () => {},
     });
     const started = await tunnel.start();
     check('注册成功后进入 running', started.state === 'running', started.state);
-    check('地址就是固定域名', started.url === 'https://dsh-abcdef1234.matrixboard.cn', started.url);
-    check('状态里带 mode/hostname', started.mode === 'named' && started.hostname === 'dsh-abcdef1234.matrixboard.cn');
+    check('地址就是固定域名', started.url === 'https://dsh-abcdef1234.aimobile.top', started.url);
+    check('状态里带 mode/hostname', started.mode === 'named' && started.hostname === 'dsh-abcdef1234.aimobile.top');
 
     check('argv 不含 token', !JSON.stringify(captured[0]?.args || []).includes('eyJ'), JSON.stringify(captured[0]?.args));
     check('argv 用 run 且不给 --url（避免覆盖远端 ingress）',
@@ -620,7 +627,7 @@ try {
       executable: FAKE_NAMED,
       mode: 'named',
       startTimeoutMs: 400,
-      resolveNamedTarget: async () => ({ hostname: 'dsh-x.matrixboard.cn', token: TOKEN }),
+      resolveNamedTarget: async () => ({ hostname: 'dsh-x.aimobile.top', token: TOKEN }),
       spawnImpl: () => {
         const child = new EventEmitter();
         child.stdout = new PassThrough();
@@ -677,7 +684,7 @@ try {
       version: 1,
       installationId: 'inst-1',
       subdomain: 'dsh-abcdef1234',
-      hostname: 'dsh-abcdef1234.matrixboard.cn',
+      hostname: 'dsh-abcdef1234.aimobile.top',
       tunnelId: 'tun_state',
       token: TOKEN,
       port: 3081,
@@ -686,12 +693,12 @@ try {
     }), { mode: 0o600 });
 
     const p = new StateProvisioner({
-      stateFile: file, baseDomain: 'matrixboard.cn',
+      stateFile: file, baseDomain: 'aimobile.top',
       probe: async () => ({ ok: true, kind: 'CNAME', records: ['x'] }),
     });
     check('状态文件存在即视为已开通', p.configured === true);
     const r = await p.ensure({ port: 3081 });
-    check('返回既有固定地址', r.url === 'https://dsh-abcdef1234.matrixboard.cn' && r.created === false, JSON.stringify(r));
+    check('返回既有固定地址', r.url === 'https://dsh-abcdef1234.aimobile.top' && r.created === false, JSON.stringify(r));
     const cred = await p.credential({ port: 3081 });
     check('能取出 cloudflared 用 token', cred.token === TOKEN);
     check('status 仍不含 token', !JSON.stringify(p.status()).includes(TOKEN));
@@ -704,7 +711,7 @@ try {
       check('提示里给出新旧端口', String(err.message).includes('3081') && String(err.message).includes('3082'), err.message);
     }
 
-    const empty = new StateProvisioner({ stateFile: tmpState('state-empty'), baseDomain: 'matrixboard.cn' });
+    const empty = new StateProvisioner({ stateFile: tmpState('state-empty'), baseDomain: 'aimobile.top' });
     check('没有状态文件时不算已开通', empty.configured === false);
   }
 
@@ -717,7 +724,7 @@ function namedTunnelHarness({ pidFile = null, args = [] } = {}) {
     executable: FAKE_NAMED,
     mode: 'named',
     pidFile,
-    resolveNamedTarget: async () => ({ hostname: 'dsh-orphan.matrixboard.cn', token: TOKEN }),
+    resolveNamedTarget: async () => ({ hostname: 'dsh-orphan.aimobile.top', token: TOKEN }),
     spawnImpl: (exe, argv, opts) => {
       args.push(...argv);
       const child = new EventEmitter();
@@ -762,6 +769,7 @@ function namedTunnelHarness({ pidFile = null, args = [] } = {}) {
   const PORT = Number(process.env.PORT || 3187) + 9;
   const cfRest = fakeCloudflare();
   const restProv = new CloudflareProvisioner({
+    baseDomain: 'aimobile.top',
     apiToken: 'cf-api-token', accountId: 'acc_1', seed: 'install-rest',
     stateFile: tmpState('cf-rest'), fetchImpl: cfRest.fetchImpl,
       probe: async () => ({ ok: true, kind: 'CNAME', records: ['tun_1.cfargotunnel.com'] }),
@@ -803,7 +811,7 @@ function namedTunnelHarness({ pidFile = null, args = [] } = {}) {
 
     const provisioned = await httpJson({ port, method: 'POST', path: '/mobile/v1/tunnel/provision' });
     check('开通接口返回固定地址', provisioned.status === 200
-      && /^https:\/\/dsh-[0-9a-f]{10}\.matrixboard\.cn$/.test(provisioned.body?.url || ''),
+      && /^https:\/\/dsh-[0-9a-f]{10}\.aimobile\.top$/.test(provisioned.body?.url || ''),
       JSON.stringify(provisioned.body));
     check('开通响应不含 token', !provisioned.text.includes(TOKEN) && !provisioned.text.includes('eyJ'), provisioned.text);
 
@@ -874,12 +882,12 @@ function namedTunnelHarness({ pidFile = null, args = [] } = {}) {
   // ---- 7. Host 白名单 ----
   console.log('\n▶ WS 主机白名单：固定域名必须被信任');
   {
-    const allow = makeHostAllow(['trycloudflare.com', 'matrixboard.cn']);
-    check('固定子域放行', allow('dsh-abcdef1234.matrixboard.cn'));
-    check('带端口放行', allow('dsh-abcdef1234.matrixboard.cn:443'));
-    check('根域放行', allow('matrixboard.cn'));
-    check('同名后缀钓鱼域名拒绝', !allow('dsh-abcdef1234.matrixboard.cn.evil.com'));
-    check('相似但不同的域拒绝', !allow('notmatrixboard.cn'));
+    const allow = makeHostAllow(['trycloudflare.com', 'aimobile.top']);
+    check('固定子域放行', allow('dsh-abcdef1234.aimobile.top'));
+    check('带端口放行', allow('dsh-abcdef1234.aimobile.top:443'));
+    check('根域放行', allow('aimobile.top'));
+    check('同名后缀钓鱼域名拒绝', !allow('dsh-abcdef1234.aimobile.top.evil.com'));
+    check('相似但不同的域拒绝', !allow('notaimobile.top'));
   }
 
   // ---- 8. 二维码仍兼容旧载荷 ----
