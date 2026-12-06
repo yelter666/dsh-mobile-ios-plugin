@@ -59,7 +59,37 @@ console.log('\n▶ 宿主错误分类（写队列的刹车）\n');
       const e = toGatewayError(hostError('session/model-unavailable'), 'session/create');
       return e.code === 4400 && /模型/.test(e.message);
     })());
+  // 2026-12-06 整批：这些宿主码全是「用户填 / 选的东西本身不成立」的确定性失败。
+  // 兜底 4500 会让客户端按退避重放同一个请求，白刷一轮还掩盖真实原因——
+  // 与 11-22 的 attachment-invalid 同一类账，所以一张表一次锁住 4400 + 人话 + detail。
+  const DETERMINISTIC = [
+    ['workspace/invalid-path', { path: '/Users/x/不存在的目录' }, /目录/, 'path'],
+    ['session/title-invalid', { sessionId: 's-1' }, /标题/, 'sessionId'],
+    ['workspace/name-conflict', { name: '项目' }, /同名|名字/, 'name'],
+    ['session/fork-unavailable', { sessionId: 's-1' }, /分叉/, 'sessionId'],
+    ['session/migration-required', { sessionId: 's-1' }, /电脑端/, 'sessionId'],
+    ['settings/rejected', { ns: 'llm' }, /设置/, 'ns'],
+    ['credential/rejected', { ref: 'openai' }, /凭据/, 'ref'],
+    ['workspace/move-invalid', { workspaceId: 'w-1', sessionId: 's-1' }, /分组/, 'workspaceId'],
+    ['session/queue-item-not-found', { itemId: 'm-1' }, /排队/, 'itemId'],
+  ];
+  for (const [code, details, want, field] of DETERMINISTIC) {
+    const e = toGatewayError(hostError(code, code, details), 'test/method');
+    check(`${code}：映射表 = 4400 且真的走 4400`,
+      HOST_CODE_MAP[code] === 4400 && e.code === 4400, `map=${HOST_CODE_MAP[code]} code=${e.code}`);
+    check(`${code}：给人话（不是「宿主错误：<码>」）`,
+      want.test(e.message || '') && !String(e.message).startsWith('宿主错误：'), e.message);
+    check(`${code}：detail 带宿主码与出错对象`,
+      (e.extra?.detail || '').includes(`host=${code}`)
+        && (e.extra?.detail || '').includes(`${field}=${details[field]}`), e.extra?.detail);
+    check(`${code}：宿主码作为机器字段回传`, e.extra?.hostCode === code);
+  }
   check('未知宿主码仍兜底 4500', toGatewayError(hostError('session/whatever'), 'x').code === 4500);
+  // 刻意保留可重试：归档运行中会话是「忙」（会话停下来重试能成），mock 也按 4007 表达。
+  // 别在下次清账时顺手把它改成 4400，否则客户端会直接放弃。
+  check('workspace/session-active 仍是可重试（4500，不误判成 4400）',
+    toGatewayError(hostError('workspace/session-active', 'x', { sessionId: 's-1' }),
+      'workspace/archiveSession').code === 4500);
   check('映射表里 attachment-invalid 是 4400', HOST_CODE_MAP['session/attachment-invalid'] === 4400);
   check('非宿主错误 → 4500 宿主调用异常', (() => {
     const e = toGatewayError(new TypeError('boom'), 'session/create');
