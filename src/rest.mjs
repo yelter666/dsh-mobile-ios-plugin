@@ -8,11 +8,12 @@ import os from 'node:os';
 import { PLUGIN_VERSION } from './version.mjs';
 import { resolveAsset } from './cloudflared-install.mjs';
 import { startInstall, installStatus, cancelInstall } from './cloudflared-install-job.mjs';
-import { selfUpdatePlugin } from './plugin-update.mjs';
+import { selfUpdatePlugin, fetchLatestVersion } from './plugin-update.mjs';
 import { resolveNs } from './dns-probe.mjs';
 import { createLoginManager } from './cloudflared-login.mjs';
 import { findCloudflared } from './tunnel.mjs';
 import { copyToSystemClipboard } from './clipboard.mjs';
+import { listFolders, createFolder } from './workspace-folders.mjs';
 
 // QR 编码（vendor：qrcode-generator 1.4.4，MIT，零依赖；见 lib/vendor/，
 // .cjs 后缀：包为 type:module，require 需显式 CommonJS）
@@ -180,7 +181,11 @@ function send(res, status, body, headers = {}) {
   res.end(payload);
 }
 
-export function createRestRouter({ core, pairing, host, tickets, config = {}, log = () => {} }) {
+export function createRestRouter({
+  core, pairing, host, tickets, config = {}, log = () => {},
+  // 测试可注入一份指向临时目录的实例；生产走默认的「当前用户主目录」。
+  workspaceFolders = { listFolders, createFolder },
+}) {
   const { dev = false, clock = () => new Date() } = config;
 
   const routes = [];
@@ -957,6 +962,29 @@ export function createRestRouter({ core, pairing, host, tickets, config = {}, lo
     return send(ctx.res, 200, result, DESKTOP_CORS);
   });
 
+  /**
+   * 插件「检查更新」（只读，2026-12-07）。
+   *
+   * 为什么必须搬到网关：面板跑在宿主的 `dsh-app://` 页面里，渲染进程直连
+   * registry.npmjs.org 会被页面 CSP / Electron 网络栈拦成 `Failed to fetch`
+   * （官方源与 npmmirror 两个都灭），用户只看到「更新源暂不可达」。
+   * Node 侧同一个网络就是发布本插件的那条链路，查询成功率高得多；
+   * 面板因此只问本机网关，宿主自己不需要放开任何跨源权限。
+   *
+   * 只读、不下载：查完由面板决定是否请求 self-update。
+   */
+  route('GET', /^\/mobile\/v1\/plugin\/latest$/, async (ctx) => {
+    loopbackOnly(ctx, '检查插件更新只允许在主机本机操作');
+    const started = Date.now();
+    const result = await fetchLatestVersion({ log });
+    log(`rest  plugin latest ok=${result.ok} latest=${result.latest || '-'} ${Date.now() - started}ms`);
+    return send(ctx.res, 200, {
+      ...result,
+      current: PLUGIN_VERSION,
+      checkedAt: new Date().toISOString(),
+    }, DESKTOP_CORS);
+  });
+
   // 诊断包（GW-9）：一次拿到可直接粘贴给支持人员的东西。
   route('GET', /^\/mobile\/v1\/diag\/bundle$/, async (ctx) => {
     auth(ctx.req);
@@ -1177,6 +1205,26 @@ export function createRestRouter({ core, pairing, host, tickets, config = {}, lo
     const body = await readJson(ctx.req).catch(() => ({}));
     const result = await core.idempotent(body.submissionId, () => host.forkTask(ctx.params[0], body));
     return send(ctx.res, 200, result);
+  });
+
+  // 工作区目录浏览器（2026-12-07）：手机在新建工作区页逐级浏览电脑上的文件夹。
+  // 只读、只列目录、限定主目录；路径校验在 workspace-folders.mjs，路由只做鉴权与转发。
+  // path 省略 = 从当前用户主目录开始。
+  route('GET', /^\/mobile\/v1\/workspaces\/folders$/, async (ctx) => {
+    auth(ctx.req);
+    const raw = ctx.url.searchParams.get('path');
+    const result = await workspaceFolders.listFolders(raw === null ? undefined : raw);
+    return send(ctx.res, 200, result);
+  });
+
+  // 新建文件夹：在工作区浏览器当前目录里就地建一个，再把这个目录登记成工作区。
+  // submissionId 幂等：手抖点两下或断线重放只会建一个目录。
+  route('POST', /^\/mobile\/v1\/workspaces\/folders$/, async (ctx) => {
+    auth(ctx.req);
+    const body = await readJson(ctx.req);
+    const result = await core.idempotent(body.submissionId, () =>
+      workspaceFolders.createFolder(body.parent, body.name));
+    return send(ctx.res, 201, result);
   });
 
   // 新建工作区（2026-11-22）：手机端「新任务会话」可以选、也可以新建工作区。

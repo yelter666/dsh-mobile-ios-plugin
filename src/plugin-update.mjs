@@ -153,10 +153,72 @@ export function syncProfilePin({ pluginRoot, version, tarball, log = () => {} })
   return { synced: changed, reason: changed ? 'ok' : 'already-current', path: manifestPath };
 }
 
+/**
+ * 只查「最新版本号」，不下载任何东西——给面板的「插件更新」按钮用。
+ *
+ * 为什么不让渲染进程自己 fetch registry（2026-12-07 真机截图）：
+ * 面板跑在宿主的 `dsh-app://` 页面里，跨源请求要过页面 CSP 与 Electron 的
+ * 网络栈，实测直接 `Failed to fetch`（连 ACE 头都发不出去），官方源与镜像
+ * 两个源全灭 → 弹「更新源暂不可达」。网关进程没有这层限制（同一个 npm publish
+ * 就是它跑的），所以把查询搬到 Node 侧，renderer 只问本机网关。
+ *
+ * 返回结构刻意保留「每个源各自的失败原因」：面板上只写一句「不可达」时，
+ * 用户和我们都分不清是超时、404 还是代理问题。
+ *
+ * @returns {Promise<{ok:boolean, latest:string|null, registry:string|null,
+ *   attempts:Array<{registry:string, ok:boolean, status?:number, version?:string, error?:string}>,
+ *   error?:string}>}
+ */
+export async function fetchLatestVersion({
+  registries = PLUGIN_REGISTRIES,
+  fetchImpl = globalThis.fetch,
+  timeoutMs = 8000,
+  log = () => {},
+} = {}) {
+  const attempts = [];
+  for (const registry of registries) {
+    const url = `${registry}/${PLUGIN_NAME}/latest`;
+    try {
+      const res = await fetchImpl(url, {
+        headers: { accept: 'application/vnd.npm.install-v1+json, application/json' },
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (!res.ok) {
+        attempts.push({ registry, ok: false, status: res.status });
+        continue;
+      }
+      const body = await res.json();
+      const version = String(body?.version || '').trim();
+      if (!version) {
+        attempts.push({ registry, ok: false, status: res.status, error: '响应里没有 version 字段' });
+        continue;
+      }
+      attempts.push({ registry, ok: true, status: res.status, version });
+      log(`plugin 版本查询 ${registry} → ${version}`);
+      return { ok: true, latest: version, registry, attempts };
+    } catch (err) {
+      const error = err?.name === 'TimeoutError'
+        ? `超时（${timeoutMs}ms）`
+        : String(err?.message || err);
+      attempts.push({ registry, ok: false, error });
+      log(`plugin 版本查询 ${registry} 失败：${error}`);
+    }
+  }
+  return {
+    ok: false,
+    latest: null,
+    registry: null,
+    attempts,
+    error: attempts.map((a) => `${a.registry.replace(/^https?:\/\//, '')}：${a.error || `HTTP ${a.status ?? '?'}`}`).join('；'),
+  };
+}
+
 /** 取 registry 元数据：目标版本（缺省 latest）的 tarball 地址与 shasum。 */
-async function loadMetadata(registry, { name = PLUGIN_NAME, target = null, fetchImpl }) {
-  const res = await fetchImpl(`${registry}/${name}`, {
+async function loadMetadata(registry, { name = PLUGIN_NAME, target = null, fetchImpl }) {  const res = await fetchImpl(`${registry}/${name}`, {
     headers: { accept: 'application/vnd.npm.install-v1+json, application/json' },
+    // 元数据请求必带超时：没有它时挂住的连接会让「立即更新」永远停在「更新中…」。
+    // tarball 下载不加超时（大包在慢网下会被误杀）。
+    signal: AbortSignal.timeout(15000),
   });
   if (!res.ok) throw new Error(`registry ${registry} 返回 ${res.status}`);
   const body = await res.json();

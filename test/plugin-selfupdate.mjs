@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
-import { selfUpdatePlugin, PLUGIN_NAME } from '../src/plugin-update.mjs';
+import { selfUpdatePlugin, fetchLatestVersion, PLUGIN_NAME } from '../src/plugin-update.mjs';
 import { buildTgz } from './lib/tgz.mjs';
 
 let pass = 0;
@@ -245,6 +245,59 @@ console.log('\n网关自更新\n');
   const res = await selfUpdatePlugin({ pluginRoot: root, fetchImpl: fakeFetch(), execImpl: fakeExec('0.2.9') });
   check('开发态不同步版本钉', res.pinSynced === false, String(res.pinSynced));
   check('开发态上层 package.json 原样保留', fs.readFileSync(upper, 'utf8') === marker);
+}
+
+// 9. 只查版本（fetchLatestVersion）：面板「检查更新」改走网关，不再由渲染进程直连。
+//    2026-12-07 真机事故：dsh-app:// 页面里直连 registry 一律 Failed to fetch（两源全灭）。
+{
+  const okFetch = (version) => async () => ({ ok: true, status: 200, json: async () => ({ version }) });
+  const failFetch = (status) => async () => ({ ok: false, status, json: async () => ({}) });
+  const throwFetch = (message, name = 'TypeError') => async () => {
+    throw Object.assign(new Error(message), { name });
+  };
+  const noVersion = async () => ({ ok: true, status: 200, json: async () => ({ name: 'x' }) });
+
+  const one = await fetchLatestVersion({ fetchImpl: okFetch('9.9.9') });
+  check('官方源命中：直接返回版本，不重复问镜像',
+    one.ok === true && one.latest === '9.9.9' && one.attempts.length === 1, JSON.stringify(one));
+  check('官方源命中：登记用的是哪个 registry', one.registry === 'https://registry.npmjs.org', one.registry);
+
+  const fallback = await fetchLatestVersion({
+    registries: ['https://a.test', 'https://b.test'],
+    fetchImpl: (url) => (String(url).includes('a.test') ? failFetch(503)(url) : okFetch('1.2.3')(url)),
+  });
+  check('官方源 5xx → 自动换镜像并成功',
+    fallback.ok === true && fallback.latest === '1.2.3' && fallback.registry === 'https://b.test',
+    JSON.stringify(fallback));
+  check('失败的那个源留下 status 证据', fallback.attempts[0]?.status === 503, JSON.stringify(fallback.attempts[0]));
+
+  const dead = await fetchLatestVersion({
+    registries: ['https://a.test', 'https://b.test'],
+    fetchImpl: throwFetch('Failed to fetch'),
+  });
+  check('两源都连不上：ok=false 且不伪造版本', dead.ok === false && dead.latest === null, JSON.stringify(dead));
+  check('两源都连不上：错误里分段列出每个源（不吞成一句「不可达」）',
+    /a\.test/.test(dead.error) && /b\.test/.test(dead.error) && /Failed to fetch/.test(dead.error), dead.error);
+
+  const timeout = await fetchLatestVersion({
+    registries: ['https://a.test'],
+    timeoutMs: 1234,
+    fetchImpl: throwFetch('The operation was aborted due to timeout', 'TimeoutError'),
+  });
+  check('超时翻成「超时（ms）」而不是英文 aborted', /超时（1234ms）/.test(timeout.error), timeout.error);
+
+  const notPublished = await fetchLatestVersion({ registries: ['https://a.test'], fetchImpl: failFetch(404) });
+  check('404 保留 status（面板据此判「尚未发布」）',
+    notPublished.ok === false && notPublished.attempts[0]?.status === 404, JSON.stringify(notPublished));
+
+  const empty = await fetchLatestVersion({ registries: ['https://a.test'], fetchImpl: noVersion });
+  check('响应缺 version：不把空串当版本', empty.ok === false && /version/.test(empty.error), empty.error);
+
+  const calls = [];
+  await fetchLatestVersion({
+    fetchImpl: async (url) => { calls.push(String(url)); return { ok: true, status: 200, json: async () => ({ version: '1.0.0' }) }; },
+  });
+  check('查的是 /latest 端点（只读、不拉整包元数据）', calls[0]?.endsWith(`/${PLUGIN_NAME}/latest`), calls[0]);
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });
