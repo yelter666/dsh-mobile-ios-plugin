@@ -197,13 +197,17 @@ console.log('\ncloudflared → Harness Agent 安装指令链路回归\n');
   check('指令文本框自动全选（复制失败也能手动 ⌘C）', ta?._selected === true && Array.isArray(ta?._range));
   const text = ta?.value || '';
   check('指令写明交给 DeepSeek Harness 桌面端 Agent', text.includes('DeepSeek Harness') || allTexts(h.body).some((t) => t.includes('DeepSeek Harness')));
-  check('指令含官方 releases 页（Agent 自选平台）', text.includes('https://github.com/cloudflare/cloudflared/releases/tag/2026.11.1'));
-  check('指令含 macOS/Linux 目标目录', text.includes('~/.dsh/mobile-access/components/cloudflared/2026.11.1/cloudflared'));
-  check('指令含 Windows 目标目录', text.includes('\\.dsh\\mobile-access\\components\\cloudflared\\2026.11.1\\cloudflared.exe'));
-  check('Windows 路径用反引号包住（防 markdown 吞反斜杠）', /`%USERPROFILE%\\\.dsh/.test(text));
-  check('指令含 --version 校验', text.includes('cloudflared --version'));
+  // 2026-12-10 契约变更：不再写死版本（Agent 从 releases/latest 取 tag 作为 <VERSION>），
+  // 反引号包裹路径也去掉（用户确认稿）。断言按新稿逐项对齐，不是放松旧检查。
+  check('指令含官方 releases/latest 页（按 latest 取版本）', text.includes('https://github.com/cloudflare/cloudflared/releases/latest'));
+  check('指令不写死任何版本号', !/\d{4}\.\d{1,2}\.\d{1,2}/.test(text));
+  check('指令用 <VERSION> 占位符', text.includes('<VERSION>'));
+  check('指令含 macOS/Linux 目标目录', text.includes('~/.dsh/mobile-access/components/cloudflared/<VERSION>/cloudflared'));
+  check('指令含 Windows 目标目录', text.includes('\\.dsh\\mobile-access\\components\\cloudflared\\<VERSION>\\cloudflared.exe'));
+  check('指令要求按系统/架构选包并排除 msi/pkg', /系统和架构/.test(text) && /msi\/pkg/.test(text));
+  check('指令含 --version 校验', text.includes('--version'));
   check('指令含重开 Harness 让插件重新探测', text.includes('重启 DeepSeek Harness'));
-  check('指令含失败处理要求（错误原文回报）', text.includes('把错误原文告诉我'));
+  check('指令含失败处理要求（错误原文回报）', text.includes('失败就保留原始报错告诉我'));
 }
 
 // 2. 关键：整条链路不再发起网关下载；复制走行内按钮 + 系统剪贴板端点
