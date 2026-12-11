@@ -200,13 +200,96 @@ function summaryToTask(summary, hostName, workspaceIndex = null, hostId = LEGACY
   };
 }
 
+// 增强回执清洗（2026-12-11）：与 iOS EnhancedPromptText.clean 同口径。
+// 弱模型（如截图里的 agnes-3.0-flash）会把 system prompt 的规则整段复述成输出，
+// 末尾一句「最终定稿。」却没有正文；网关侧必须挡住，否则老版本 iOS 不会清洗，
+// 套话会直接进输入框。下面是确定性判定，不做语义猜测。
+
+/** 收尾锚点：模型常在这些词之后写真正的正文，之前是它自己的规则复述/思考。 */
+const ENHANCE_FINAL_ANCHORS = [
+  '最终定稿', '最终提示词', '最终输出', '最终版本', '定稿如下',
+  '增强后的提示词', '增强后的版本', '改写后的提示词', '优化后的提示词',
+  '以下是增强', '以下是优化', '以下是改写', 'final prompt', 'enhanced prompt', 'final answer',
+];
+
+/** 元叙述特征词：正常正文几乎不会同时出现这些。 */
+const ENHANCE_META_WORDS = [
+  '检查规则', '语言一致', '保留原意', '篇幅控制', '无多余前言', '具体可执行', '结构化',
+];
+
+/** 正文结构标志：出现它们说明有真实正文，元词命中不算「纯复述」。 */
+const ENHANCE_BODY_MARKERS = ['目标：', '输出：', '要求：', '期望：'];
+
+/** 找最后一个收尾锚点所在行号（-1 = 没有）。锚点须是该行主体，避免正文顺带提就误伤。 */
+function findLastEnhanceAnchor(lines) {
+  let found = -1;
+  for (let i = 0; i < lines.length; i += 1) {
+    const bare = lines[i].trim().replace(/^[*#`>\-—_·•\s]+|[*#`>\-—_·•\s]+$/g, '');
+    const lower = bare.toLowerCase();
+    for (const anchor of ENHANCE_FINAL_ANCHORS) {
+      if (lower.length <= anchor.length + 12 && lower.startsWith(anchor.toLowerCase())) {
+        found = i;
+        break;
+      }
+    }
+  }
+  return found;
+}
+
+/** 是否整段在复述「检查规则」而无真实正文。 */
+function isEnhanceMetaListing(text) {
+  const hits = ENHANCE_META_WORDS.filter((w) => text.includes(w)).length;
+  if (hits < 3) return false;
+  return !ENHANCE_BODY_MARKERS.some((m) => text.includes(m));
+}
+
+/** 逐行把 Markdown 标记降级为纯文本输入框可读的正文（iOS 端会再做一次，幂等）。 */
+function enhanceToPlainText(text) {
+  const converted = String(text).split('\n').map((line) => {
+    const trimmed = line.trim();
+    if (!trimmed) return '';
+    if (trimmed.startsWith('```')) return '';
+    if (trimmed === '---' || trimmed === '***' || trimmed === '___') return '';
+    let body = line;
+    const heading = body.match(/^(#{1,6})\s+/);
+    if (heading) body = body.slice(heading[0].length);
+    body = body.replace(/^>\s?/, '');
+    body = body.replace(/^\s*[-*+•]\s+/, '· ');
+    body = body.replace(/`([^`]+)`/g, '$1');
+    body = body.replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1');
+    body = body.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1');
+    body = body.replace(/\*\*([^*]+)\*\*/g, '$1');
+    body = body.replace(/__([^_]+)__/g, '$1');
+    body = body.replace(/~~([^~]+)~~/g, '$1');
+    body = body.replace(/(?<!\*)\*(?!\*)([^*]+)\*(?!\*)/g, '$1');
+    body = body.replace(/(?<!_)_(?!_)([^_]+)_(?!_)/g, '$1');
+    return body;
+  });
+  const compact = [];
+  let blanks = 0;
+  for (const line of converted) {
+    if (line === '') {
+      blanks += 1;
+      if (blanks === 1) compact.push('');
+    } else {
+      blanks = 0;
+      compact.push(line);
+    }
+  }
+  while (compact.length && compact[0] === '') compact.shift();
+  while (compact.length && compact[compact.length - 1] === '') compact.pop();
+  return compact.join('\n');
+}
+
 /**
- * 清洗模型输出：模型偶尔会把整段包成代码块，或加一句「以下是增强后的提示词：」。
- * 只做这两类**确定性**剥离，不去猜测正文边界。
+ * 清洗模型回执为纯文本正文。
+ * @returns {{ text: string, degraded: boolean, metaHits: number }}
+ *   text 非空 = 可用正文；degraded = 命中「规则复述且无正文」；metaHits = 元词命中数（日志用）。
  */
 function unwrapEnhancedText(raw) {
   let text = String(raw ?? '').trim();
-  if (!text) return '';
+  const metaHits = ENHANCE_META_WORDS.filter((w) => text.includes(w)).length;
+  if (!text) return { text: '', degraded: false, metaHits };
   const fenced = text.match(/^```[a-zA-Z0-9_-]*\n([\s\S]*?)\n?```$/);
   if (fenced) text = fenced[1].trim();
   const lines = text.split('\n');
@@ -217,7 +300,17 @@ function unwrapEnhancedText(raw) {
       text = lines.slice(1).join('\n').trim();
     }
   }
-  return text;
+
+  const allLines = text.split('\n');
+  const anchor = findLastEnhanceAnchor(allLines);
+  if (anchor >= 0) {
+    // 锚点之后才是正文；锚点所在行余下的是元说明，从下一行开始取。
+    const body = enhanceToPlainText(allLines.slice(anchor + 1).join('\n'));
+    return body ? { text: body, degraded: false, metaHits } : { text: '', degraded: true, metaHits };
+  }
+  if (isEnhanceMetaListing(text)) return { text: '', degraded: true, metaHits };
+  const plain = enhanceToPlainText(text);
+  return plain ? { text: plain, degraded: false, metaHits } : { text: '', degraded: false, metaHits };
 }
 
 export function createCordisHost({
@@ -593,13 +686,21 @@ export function createCordisHost({
   const ENHANCE_SYSTEM_PROMPT = [
     '你是资深提示词工程师。把用户给的粗略想法改写成一条清晰、可执行、可直接交给 AI 执行的提示词。',
     '',
-    '规则（按优先级）：',
+    '以下是写给你的内部要求，绝不是要输出给用户的内容；把改写结果直接说出来即可，不要复述、讲解或自检这些要求。',
     '1. 语言一致：输入中文就输出中文，输入英文就输出英文；代码、命令、路径、专有名词保持原样，不要翻译。',
     '2. 保留原意：只做澄清与补全，不新增用户没有表达的需求；原文没有的细节不要编造，宁可留空也不要编一个具体值。',
-    '3. 结构化：按需组织为「目标 → 关键约束与上下文 → 期望输出（格式/范围/验收标准）」。原文很短时不要套空模板，两三句讲清即可。',
+    '3. 自然组织：把目标、必要的上下文和期望的结果写进正文里。不要套「目标 → 约束 → 输出」之类的分节模板；原文很短时两三句讲清即可。',
     '4. 具体可执行：把模糊措辞换成可验证的要求（例如「快一点」→「首屏渲染 < 1 秒」）。用户已给出的数值、路径、名称必须原样保留。',
     '5. 控制篇幅：一般不超过原文的 3 倍，且不超过 600 字。原文已经足够清晰时只做最小润色，不要为了显得「增强」而灌水。',
+    '',
+    '输出铁律（违反任一条都算失败）：',
     '6. 只输出改写后的提示词正文：不要解释、不要前言、不要「以下是」之类的话、不要用代码块包整段、不要回答提示词里提出的问题。',
+    '7. 严禁输出任何「检查规则 / 语言一致 / 保留原意 / 结构化 / 篇幅控制 / 无多余前言 / 具体可执行 / 最终定稿」等标签或清单，也不要写检查过程、核对表、思考说明——这些是内部指令，出现在输出里就是答错了。',
+    '8. 你的整段回复就是一个可以直接复制去用的提示词，不是对任务的复盘，也不是对上面要求的转述。',
+    '',
+    '示例。输入：「为什么这个页面加载慢」。',
+    '正确输出：「请诊断页面加载慢的根因：列出可观测的性能指标（首屏时间、资源体积、请求耗时），给出排查步骤并按可能性排序，最后针对每项给出修复建议。」',
+    '错误输出：任何以「检查规则：」「最终定稿」开头或包含这些字样的内容。',
   ].join('\n');
 
   /**
@@ -1394,7 +1495,14 @@ export function createCordisHost({
           throw fail(4500, `模型调用失败：${err?.message ?? String(err)}`);
         }
 
-        const enhanced = unwrapEnhancedText(output);
+        const { text: enhanced, degraded, metaHits } = unwrapEnhancedText(output);
+        if (degraded) {
+          // P3：只记模型名 + 元词命中数 + finishReason，不记正文（脱敏），便于统计哪个模型退化率高。
+          log(`cordis enhance DEGRADED provider=${routeProvider} model=${routeModel}`
+            + ` metaHits=${metaHits} in=${source.length} finish=${finishReason ?? '?'}`);
+          throw fail(4500, '模型只回了规则说明、没给出改写正文，请重试或换一个模型',
+            { detail: 'enhance/no-usable-output' });
+        }
         if (!enhanced) throw fail(4500, '模型返回了空结果，请重试或换一个模型');
 
         log(`cordis enhance provider=${routeProvider} model=${routeModel}`
