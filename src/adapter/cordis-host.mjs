@@ -1060,10 +1060,31 @@ export function createCordisHost({
     return unwrapHost(raw);
   }
 
-  /** 模型目录（provider 分组 + 部署默认）。 */
+  /**
+   * 模型目录（provider 分组 + 部署默认）。
+   *
+   * 2026-12-13 宿主 0.3.0-rc.1 迁移实证（app.asar
+   * `dsh-api-settings-controller` upgrade-guide）：模型目录从
+   * `sessionController.modelCatalog()` 迁到 `modelController.catalog()`
+   * （namespace `models`，`@deepseek-ai/dsh-api-settings-controller` 的
+   * `ModelController`，ctx 注册名 `modelController`）。旧调用在新宿主上取不到
+   * 服务 → 网关返回 model.supported=false → 手机端点「模型」弹「宿主没有开放
+   * 目录服务」。
+   *
+   * 双路径回退：新版优先，取不到（服务不存在 / 方法缺失 / RPC 失败）再退回旧版，
+   * 这样升级前后宿主都能出目录。成功即返回（含合法的空目录），不因回退掩盖真实结果。
+   */
   async function readModelCatalog() {
-    const ctrl = service('sessionController', 'session/modelCatalog');
-    const raw = await ctrl.modelCatalog();
+    try {
+      const ctrl = service('modelController', 'models/catalog');
+      if (typeof ctrl.catalog === 'function') {
+        return unwrapHost(await ctrl.catalog());
+      }
+    } catch (err) {
+      log(`cordis modelController.catalog 不可用，回退旧版 sessionController：${err?.code ?? err?.message ?? 'unknown'}`);
+    }
+    const legacy = service('sessionController', 'session/modelCatalog');
+    const raw = await legacy.modelCatalog();
     return unwrapHost(raw);
   }
 

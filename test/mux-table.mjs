@@ -29,7 +29,7 @@ function check(name, cond, detail = '') {
 const CODE = (c) => ({ isDSHRemoteError: true, code: c });
 
 /** 假宿主服务组：形状照抄控制器源码（注释里标了出处）。 */
-function fakeServices({ agentBusyOnSteer = false, missing = [], rejectPermission = false } = {}) {
+function fakeServices({ agentBusyOnSteer = false, missing = [], rejectPermission = false, modelControllerCatalog } = {}) {
   const calls = { create: [], prompt: [], cancel: [], order: [] };
   const summaries = [
     {
@@ -162,6 +162,11 @@ function fakeServices({ agentBusyOnSteer = false, missing = [], rejectPermission
     get(name) {
       if (missing.includes(name)) return undefined;
       if (name === 'sessionController') return ctrl;
+      // 宿主 ≥0.3.0：模型目录迁到 modelController.catalog()（namespace models）。
+      // 默认不提供 → 走旧版回退路径，保持既有测试语义不变。
+      if (name === 'modelController' && modelControllerCatalog !== undefined) {
+        return { catalog: async () => modelControllerCatalog };
+      }
       if (name === 'permissionPresets') return permissionPresets;
       if (name === 'commands') return commands;
       if (name === 'agents') return agents;
@@ -422,6 +427,53 @@ console.log('\n▶ App 设置：appSettings / createTask 套用默认权限');
     degraded.permission.supported === false && degraded.permission.options.length === 0,
     JSON.stringify(degraded.permission));
   check('模型节不受影响', degraded.model.supported === true, JSON.stringify(degraded.model));
+}
+
+// ---- 7b2. 模型目录双路径：宿主 0.3.0 的 modelController.catalog()（2026-12-13） ----
+// 实证：DeepSeek Harness 0.3.0-rc.1 app.asar upgrade-guide 把
+// session.modelCatalog() 迁到 models namespace 的 modelController.catalog()。
+// 网关必须对新旧宿主都出目录，否则手机端点「模型」弹「宿主没有开放目录服务」。
+console.log('\n▶ 模型目录迁移：modelController.catalog() 优先 / 旧版回退 / 全缺降级');
+{
+  const NEW_CATALOG = {
+    default: { provider: 'newprovider', model: 'new-model' },
+    routableProviders: ['newprovider'],
+    groups: [{ id: 'newprovider', name: 'New Provider', models: [{ id: 'new-model', name: 'New Model' }] }],
+    failures: [],
+  };
+
+  // 1) 新版宿主：只有 modelController.catalog()，没有 sessionController.modelCatalog()。
+  //    用 missing 摘掉 sessionController，确认新版单靠自己就能出目录。
+  const newHostCtx = fakeServices({ missing: ['sessionController'], modelControllerCatalog: NEW_CATALOG });
+  const newHost = createCordisHost({ ctx: newHostCtx, hostname: 'NewHost' });
+  const fromNew = await newHost.appSettings();
+  check('宿主 0.3.0：modelController.catalog 出目录，旧服务缺席也能用',
+    fromNew.model.supported === true
+      && fromNew.model.default?.model === 'new-model'
+      && fromNew.model.groups?.[0]?.id === 'newprovider', JSON.stringify(fromNew.model));
+
+  // 2) 新版优先于旧版：两个都在时取新版（避免双份目录打架）。
+  const bothCtx = fakeServices({ modelControllerCatalog: NEW_CATALOG });
+  const both = createCordisHost({ ctx: bothCtx, hostname: 'Both' });
+  const picked = await both.appSettings();
+  check('新旧都在时优先新版目录', picked.model.default?.model === 'new-model', JSON.stringify(picked.model));
+
+  // 3) 新版不可用（服务缺失）→ 回退旧版 sessionController.modelCatalog()。
+  //    不传 modelControllerCatalog 即代表新版服务不存在。
+  const legacyCtx = fakeServices();
+  const legacy = createCordisHost({ ctx: legacyCtx, hostname: 'Legacy' });
+  const fromLegacy = await legacy.appSettings();
+  check('新版缺席 → 回退旧版 modelCatalog，目录仍在',
+    fromLegacy.model.supported === true && fromLegacy.model.default?.model === 'deepseek-chat',
+    JSON.stringify(fromLegacy.model));
+
+  // 4) 两版都没有 → 如实 supported:false，不编造目录（手机端据实提示）。
+  const noneCtx = fakeServices({ missing: ['sessionController'] });
+  const none = createCordisHost({ ctx: noneCtx, hostname: 'None' });
+  const fromNone = await none.appSettings();
+  check('新旧目录都不可用 → model.supported:false（如实降级）',
+    fromNone.model.supported === false && fromNone.model.groups.length === 0,
+    JSON.stringify(fromNone.model));
 }
 
 // ---- 7c. 电脑名：全称 + 去掉 Bonjour 的 .local（2026-11-21） ----
