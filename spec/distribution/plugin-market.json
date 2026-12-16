@@ -1,13 +1,13 @@
 {
-  "$note": "DSH 原生『发现 → 添加索引源』format 1 索引模板。发布前把三处 <占位> 替换为真实值：GitHub 仓库地址、首次发布的完整 commit、publishTimestamp（Unix 秒）。宿主管线要求 source 固定到完整 commit；此文件随每次插件发版更新 versions 数组（最新一条在最前）。托管：GitHub Pages（仓库直出）或 matrixboard.cn 静态目录。",
+  "$note": "DSH 原生『发现 → 添加索引源』format 1 索引模板。发布前把三处 <占位> 替换为真实值：GitHub 仓库地址、首次发布的完整 commit、publishTimestamp（Unix 秒）。宿主管线要求 source 固定到完整 commit；此文件随每次插件发版更新 versions 数组（最新一条在最前）。releaseNotes 为给人看的更新记录：每次发版追加一条 {version, date, notes}（最新在最前），简要写明版本号与本次主要内容。托管：GitHub Pages（仓库直出）或 matrixboard.cn 静态目录。",
   "format": 1,
   "title": {
     "en": "DSH Mobile Companion",
     "zh": "DSH 移动伴侣插件源"
   },
   "description": {
-    "en": "Companion gateway that pairs an iPhone with the desktop DeepSeek Harness: tasks, artifacts and sessions on the phone, over LAN or a fixed public domain (Cloudflare Tunnel).",
-    "zh": "把 iPhone 与桌面 DeepSeek Harness 配对成移动伴侣：待办、成果物与会话随身走。局域网直连与 Cloudflare Tunnel 固定域名双通道并存，扫码即连。"
+    "en": "Pair your iPhone with desktop DeepSeek Harness: sessions, todos and artifacts on the go, over LAN or a fixed public domain.",
+    "zh": "iPhone 与桌面 DeepSeek Harness 扫码配对：会话、待办与成果物随身走，局域网或固定域名远程。"
   },
   "metadata": {
     "labels": {
@@ -23,7 +23,7 @@
     {
       "name": "dsh-mobile-ios",
       "title": "DSH iOS移动伴侣",
-      "description": "iPhone 侧移动伴侣网关：桌面侧栏一键生成配对码，手机扫码后可查看/续跑会话、处理待办与成果物。局域网（同一 Wi-Fi）与远程固定域名（Cloudflare Tunnel，一机一址）两种连接方式并存；管理面仅限主机本机，业务面走设备凭证。",
+      "description": "扫码配对后，在 iPhone 上查看/续跑会话、处理待办、查看成果物；局域网直连或固定域名远程。",
       "author": "yelter666",
       "homepage": "https://github.com/yelter666/dsh-mobile-ios-plugin",
       "repository": {
@@ -43,6 +43,33 @@
             "url": "https://github.com/yelter666/dsh-mobile-ios-plugin",
             "commit": "<占位-完整40位commit>"
           }
+        }
+      ],
+      "releaseNotes": [
+        {
+          "version": "0.6.0",
+          "date": "2026-12-16",
+          "notes": "cloudflared 缺失时改为后台静默自动下载：优先 npmmirror 平台包（cloudflared 2026.12.0）、npmjs 次选、GitHub 兜底，sha256 校验与断点续传，面板显示小字进度、完成后自动继续出码；全部源失败才回退 Agent 安装指令，也可用 tunnel.autoDownload=false 关闭。"
+        },
+        {
+          "version": "0.5.5",
+          "date": "2026-12-13",
+          "notes": "兼容 DeepSeek Harness 0.3.0 模型目录新接口，修复「宿主未开放目录服务」导致模型选择不可用。"
+        },
+        {
+          "version": "0.5.4",
+          "date": "2026-12-11",
+          "notes": "增强提示词反模板优化；网关清洗输出，避免 Markdown 源码与模板套话填入输入框。"
+        },
+        {
+          "version": "0.5.3",
+          "date": "2026-12-10",
+          "notes": "cloudflared 安装提示本地化并跟随最新 release；相关测试纳入 npm test。"
+        },
+        {
+          "version": "0.5.2",
+          "date": "2026-12-07",
+          "notes": "插件更新改由网关处理；移动端工作区支持浏览与创建主机文件夹。"
         }
       ]
     }

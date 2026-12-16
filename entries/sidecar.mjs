@@ -64,6 +64,9 @@ const gw = await createGateway({
   // auto：在 PATH 里找 cloudflared；也可指定绝对路径，或设 CLOUDFLARED_BIN。
   // 找不到时隧道接口返回 4021，不影响网关其余功能。
   tunnelExecutable: args['tunnel-bin'] || 'auto',
+  // 缺 cloudflared 时后台静默下载（B+，0.6.0）；--tunnel-auto-download=false 可关
+  tunnelAutoDownload: args['tunnel-auto-download'] !== 'false'
+    && !['0', 'false', 'off', 'no'].includes(String(process.env.DSH_TUNNEL_AUTO_DOWNLOAD ?? '').toLowerCase()),
   tunnelProvisioner: provisioner,
   // 开发机白名单：sidecar 不默认读用户 home（会污染真机配置），
   // 只认 --dev-devices-file / env，测试自己造临时文件。

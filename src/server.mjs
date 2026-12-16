@@ -12,6 +12,7 @@ import { createRestRouter } from './rest.mjs';
 import { createEntitlement } from './entitlement.mjs';
 import { TunnelManager } from './tunnel.mjs';
 import { createPushService, notificationForFrame } from './push.mjs';
+import { startInstall, installStatus } from './cloudflared-install-job.mjs';
 
 const PORT_FALLBACK = 8;
 
@@ -80,6 +81,13 @@ export async function createGateway({
   // 设备注册表落盘路径（可选）。提供后配对设备跨重启保留，手机无需重新配对。
   pairingFile = null,
   tunnelAutoRestart = false,
+  // cloudflared 缺依赖时是否后台静默下载（B+ 方案，0.6.0）。默认关闭，由插件入口显式开启，
+  // 避免测试/开发创建网关时意外联网；生产默认 true，可用 tunnel.autoDownload=false 关闭。
+  tunnelAutoDownload = false,
+  // 启动后延迟多久预热（毫秒）：给宿主启动让路，也避免一开机就抢带宽。
+  tunnelPrewarmDelayMs = 2500,
+  // 安装任务透传参数（测试注入 fetchImpl / destDir / sources 等；生产为空）。
+  tunnelInstallOptions = {},
   // Pro 固定地址开通器（见 cloudflare.mjs）。**提供即切到 named 模式**：
   // 有稳定子域就不该再退化成随机域名。为 null 时保持 Quick Tunnel 行为不变。
   // rebuildProvisioner：运行时重建工厂（入口注入，内部重跑 resolveProvisioner）。
@@ -237,6 +245,8 @@ export async function createGateway({
     wsStats: () => ws.stats(),
     dropAll: () => ws.dropAll?.() ?? 0,
     tunnel,
+    tunnelAutoDownload: Boolean(tunnelAutoDownload),
+    tunnelInstallOptions: tunnelInstallOptions || {},
     get tunnelProvisioner() { return provisioner; },
     hostView,
     ...(loginExecutable ? { loginExecutable } : {}),
@@ -310,6 +320,36 @@ export async function createGateway({
   const ws = attachWebSocket(server, { core, pairing, tickets, log, hostAllow, gateRemote: gateRemoteUpgrade, push: pushRef });
 
   let listening = null;
+  let prewarmTimer = null;
+
+  /**
+   * cloudflared 缺依赖时的启动预热（B+ 静默下载）：
+   * 插件启动后延迟片刻自动后台下载，用户点「开启远程」时通常已就绪。
+   * 只在 autoDownload 开启且组件确实缺失时触发；失败静默（面板点击时会重试并回退安装指引）。
+   */
+  const scheduleCloudflaredPrewarm = () => {
+    if (!config.tunnelAutoDownload || prewarmTimer) return;
+    if (tunnel.status().executable !== 'missing') return;
+    prewarmTimer = setTimeout(() => {
+      prewarmTimer = null;
+      try {
+        if (tunnel.status().executable !== 'missing') return;
+        const st = installStatus().state;
+        if (st === 'downloading' || st === 'verifying') return;
+        log('tunnel cloudflared 缺失 → 后台静默准备组件');
+        startInstall({
+          ...(config.tunnelInstallOptions || {}),
+          onSuccess: (installed) => {
+            try { config.tunnelProvisioner?.useExecutable?.(installed.executable); } catch { /* 回填失败不影响安装 */ }
+            log(`tunnel cloudflared 就绪 source=${installed.source || (installed.reused ? 'reused' : 'unknown')}`);
+          },
+        });
+      } catch (err) {
+        log(`tunnel cloudflared 预热跳过 ${err?.code || ''} ${err?.message || err}`);
+      }
+    }, tunnelPrewarmDelayMs);
+    prewarmTimer.unref?.();
+  };
 
   const tryListen = (candidate) =>
     new Promise((resolve, reject) => {
@@ -345,6 +385,7 @@ export async function createGateway({
         tunnel.port = used;
         log(`srv   listening ${addr.address}:${used}${used !== port ? ` (端口 ${port} 被占用，已顺延)` : ''}`);
         if (listening.lan) log(`srv   LAN    http://${listening.lan}/mobile/v1/health（手机端填这个地址）`);
+        scheduleCloudflaredPrewarm();
         return listening;
       } catch (err) {
         lastErr = err;
@@ -356,6 +397,7 @@ export async function createGateway({
   }
 
   async function stop() {
+    if (prewarmTimer) { clearTimeout(prewarmTimer); prewarmTimer = null; }
     ws.closeAll();
     core.stop();
     // 先收隧道子进程，再关监听：反序会让 cloudflared 变成连不上任何东西的孤儿进程。

@@ -193,6 +193,15 @@ export function apply(ctx = {}, config = {}) {
         || DISTRIBUTION_PUSH.relayToken,
       // 插件形态默认开隧道自动重拉（sidecar/dev 形态不开，避免测试时空转）
       tunnelAutoRestart: config.autoRestart !== undefined ? Boolean(config.autoRestart) : true,
+      // cloudflared 缺依赖时后台静默下载（B+ 方案，0.6.0）：
+      // 生产默认开启；config.tunnel.autoDownload=false 或 env DSH_TUNNEL_AUTO_DOWNLOAD=0 可关闭，
+      // 关闭后回退到「弹窗给 Harness Agent 安装指令」的旧流程。
+      tunnelAutoDownload: (() => {
+        if (tunnelCfg.autoDownload !== undefined) return Boolean(tunnelCfg.autoDownload);
+        const envFlag = String(process.env.DSH_TUNNEL_AUTO_DOWNLOAD ?? '').toLowerCase();
+        if (['0', 'false', 'off', 'no'].includes(envFlag)) return false;
+        return true;
+      })(),
       // 隧道可执行文件发现链（见 resolveCloudflared）；显式 config.tunnelBin 优先
       tunnelExecutable: cloudflareBin,
       tunnelProvisioner: provisioner,

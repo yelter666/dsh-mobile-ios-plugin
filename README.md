@@ -36,10 +36,13 @@ DSH Mobile iOS 是 DSH Moblie 项目的桌面端插件与 iOS移动伴侣 App �
 
 ### Windows 注意
 
-远程通道依赖外部可执行文件 `cloudflared`（**不含在本包内**，插件本体纯 JS 双平台通用）。
-Windows 上请下载 `cloudflared.exe` 加入 PATH，或设 `CLOUDFLARED_BIN` 指向它；
-macOS 用 `brew install cloudflared`。未安装时插件如实隐藏远程入口并给出对应平台指引，
-不会伪装可用；局域网通道不依赖 cloudflared，任何平台开箱即用。
+远程通道依赖外部可执行文件 `cloudflared`（**不含在本包内**，主包保持 ~0.9MB）。未安装时插件默认
+**后台静默下载**（0.6.0 B+）：按源顺序 `npmmirror 平台包` → `npmjs 平台包` → `GitHub Release`
+自动下载到 `~/.dsh/mobile-access/components/cloudflared/<版本>/`，sha256 校验 + 断点续传，
+面板只显示小字进度，完成后点「开启远程」直接出码。全部源失败才回退为「复制指令交给
+Harness Agent 安装」的兜底弹窗。可用 `tunnel.autoDownload=false` 或环境变量
+`DSH_TUNNEL_AUTO_DOWNLOAD=0` 关闭自动下载。也可手动 `brew install cloudflared` / 下载
+`cloudflared.exe` 加入 PATH。局域网通道不依赖 cloudflared，任何平台开箱即用。
 
 ---
 
@@ -274,9 +277,9 @@ bash spike0/run-demo.sh            # 自动起服务 → 造 3 帧 → 跑客户
 | `POST /mobile/v1/tunnel/login` | 发起 Cloudflare 浏览器授权（起 `cloudflared tunnel login`，返回授权链接），幂等 |
 | `GET /mobile/v1/tunnel/login` | 授权进度：`idle/waiting/ok/error/canceled` + 链接 + 失败原因 |
 | `POST /mobile/v1/tunnel/login/cancel` | 取消等待中的授权并回收子进程 |
-| `POST /mobile/v1/tunnel/install-cloudflared` | 用户同意后**启动**自举安装任务（立刻返回 `jobId/downloadUrl`），已装则直接 `reused` |
-| `GET /mobile/v1/tunnel/install-cloudflared` | 安装进度：`idle/running/done/failed/canceled` + 真实已下载字节 + 百分比 |
-| `POST /mobile/v1/tunnel/install-cloudflared/cancel` | 取消下载任务，面板转「已取消安装」并给手动安装指引 |
+| `POST /mobile/v1/tunnel/install-cloudflared` | 启动 cloudflared 自动下载任务（立刻返回 `jobId/downloadUrl/source`），已装则直接 `reused`；`autoDownload` 开启时插件启动会预热 |
+| `GET /mobile/v1/tunnel/install-cloudflared` | 安装进度：`idle/downloading/verifying/done/failed/canceled` + 真实已下载字节 + 百分比 + 当前下载源 |
+| `POST /mobile/v1/tunnel/install-cloudflared/cancel` | 取消下载任务（保留已下部分供续传，不落正式文件） |
 | `POST /mobile/v1/tunnel/rebuild-provisioner` | 运行时重判固定地址开通器（授权拿到 cert.pem 后；登录成功路径也会自动调） |
 | `POST /mobile/v1/clipboard` | 写宿主本机系统剪贴板（pbcopy/clip/wl-copy/xclip）。面板复制的最可靠一级，回环-only |
 | `GET /mobile/v1/diag/bundle` | 脱敏诊断包，含可直接粘贴的 `text` 字段 |

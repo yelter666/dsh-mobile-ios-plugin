@@ -352,9 +352,12 @@ export function createRestRouter({
       login: loginManager.status(),
       // 面板据此决定是否显示「自动安装 cloudflared」入口：仅在缺失且有官方构建时为 true。
       canAutoInstall: base.executable === 'missing' && !!resolveAsset({}),
+      // B+ 静默下载开关（0.6.0）：true 时缺组件由后台自动下载、面板只显示小字进度；
+      // false 时退回旧流程（弹窗给 Harness Agent 安装指令）。
+      autoDownload: Boolean(config.tunnelAutoDownload),
       // 确认弹窗在下载**之前**就给出官方地址：慢网络下用户可直接用浏览器/下载器自救。
       downloadUrl: resolveAsset({})?.url || null,
-      // 安装任务的实时状态（idle/running/done/failed/canceled），面板刷新后可恢复进度。
+      // 安装任务的实时状态（idle/downloading/verifying/done/failed/canceled），面板刷新后可恢复进度。
       install: installStatus(),
     };
   };
@@ -744,12 +747,10 @@ export function createRestRouter({
 
   /**
    * 自举安装 cloudflared（每机首次开启远程）。回环-only：只有主机本机能触发下载执行。
-   * 面板必须先弹窗得到用户同意才调用此端点；服务端不做静默后台安装。
-   * 下载源固定为 Cloudflare 官方 Release，落点私有组件目录，不改系统 PATH。
    *
-   * 0.3.0：POST 改为「启动任务后立刻返回」，不再等 53MB 下载完；
-   * 面板通过 GET 轮询真实字节进度，POST /cancel 可中途退出。
-   * 旧版同步语义（res.reused / executable）仍通过返回值保留，客户端两条分支都能走。
+   * 0.3.0：POST 改为「启动任务后立刻返回」，不再等 53MB 下载完；面板轮询真实字节进度。
+   * 0.6.0（B+）：默认缺依赖即后台静默下载（多源 + sha256 + 续传），面板只显示小字进度；
+   * 也可由 tunnel.autoDownload=false 关闭，退回面板弹 Agent 指令弹窗的旧流程。
    */
   route('POST', /^\/mobile\/v1\/tunnel\/install-cloudflared$/, async (ctx) => {
     loopbackOnly(ctx, '安装 cloudflared 只允许在主机本机操作');
@@ -757,6 +758,7 @@ export function createRestRouter({
     let result;
     try {
       result = startInstall({
+        ...(config.tunnelInstallOptions || {}),
         onSuccess: (installed) => {
           // 回填路径：刚装好的二进制不在 PATH 里，开通器如果还拿裸名字 execFile 会 ENOENT。
           // 任务结束时回填，让「装完 → 同一次会话里继续开通」不必重启宿主。

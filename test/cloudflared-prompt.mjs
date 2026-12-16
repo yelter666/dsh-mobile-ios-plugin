@@ -12,6 +12,7 @@
 
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { CLOUDFLARED_RELEASE } from '../src/cloudflared-install.mjs';
 
 let pass = 0;
 const failures = [];
@@ -172,7 +173,7 @@ console.log('\n▶ cloudflared 安装指令：跟随面板语言、无写死版�
   check('中文指令含中文标题', /请在这台电脑安装 cloudflared/.test(text), text.slice(0, 80));
   check('指令 URL 指向 releases/latest（不再写死 tag）',
     text.includes('https://github.com/cloudflare/cloudflared/releases/latest'), text.slice(0, 200));
-  check('指令不含写死版本号 2026.11.1', !text.includes('2026.11.1'));
+  check('指令不含写死版本号', !text.includes(CLOUDFLARED_RELEASE));
   check('指令保留私有路径约束', text.includes('.dsh/mobile-access/components/cloudflared/<VERSION>'));
   check('指令保留 --version 校验', text.includes('--version'));
   check('指令要求按系统架构选包、排除 msi/pkg', /系统和架构/.test(text) && /msi\/pkg/.test(text));
