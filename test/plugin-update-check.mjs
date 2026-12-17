@@ -1,13 +1,15 @@
-// test/plugin-update-check.mjs — 面板「插件更新」不得由渲染进程直连 registry（2026-12-07）
+// test/plugin-update-check.mjs — 面板「新版本」徽标：走网关、不直连 registry、点击跳插件页
 //
-// 真机事故：面板在宿主的 dsh-app:// 页面里 fetch('https://registry.npmjs.org/…') 一律
-// `Failed to fetch`（页面 CSP / Electron 网络栈拦掉，官方源与 npmmirror 两个都灭），
-// 用户只看到「更新源暂不可达」。修复方向：查询搬到网关进程，面板只问 /plugin/latest。
+// 真机事故（2026-12-07）：面板在宿主的 dsh-app:// 页面里直连 registry 一律 `Failed to fetch`
+// （CSP / Electron 网络栈拦掉），修复方向是把查询搬到网关进程，面板只问 /plugin/latest。
 //
-// 本套件用 DOM 桩加载真实 client.js，断言三件事：
-//   1) 网关给了版本 → 面板按它显示「发现新版本」，且**一次都没**直连 registry；
-//   2) 网关说两源都 404 → 判为「尚未发布」，不是「不可达」；
-//   3) 老网关没有该端点（404）→ 仍退回渲染进程直连，不把老宿主当断网。
+// 2026-12-17 裁定：更新方式改为静默检测 + 带光晕的「新版本 ↑」按钮 + 点击直达
+// DSH 内置插件详情页（openBundle），不再弹窗、不再自行下载安装。
+//
+// 本套件用 DOM 桩加载真实 client.js，断言：
+//   1) 网关给了新版 → 按钮变「新版本 ↑」带 has-update，且**一次都没**直连 registry；
+//   2) 点按钮 → 调 pluginNavigation.openBundle，不弹窗、不下载；
+//   3) 两源 404 / 连不上 / 老网关无端点 → 静默、不弹窗、不直连，按钮保持「插件更新」不崩。
 
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
@@ -147,8 +149,10 @@ function makeHarness({ mode = 'gateway', gatewayMissing = false } = {}) {
 
   let footerRender = null;
   let registeredEl = null;
+  const navCalls = [];
+  const pluginNavigation = { openBundle: (id) => navCalls.push(id) };
   const ctx = {
-    get: () => null,
+    get: (name) => name === 'pluginNavigation' ? pluginNavigation : null,
     slots: {
       inject: (name, fn) => { footerRender = fn; return () => {}; },
       register: (cfg, renderFn) => {
@@ -157,66 +161,70 @@ function makeHarness({ mode = 'gateway', gatewayMissing = false } = {}) {
       },
     },
   };
-  return { mod, ctx, body, calls, getTrigger: () => registeredEl, setFooter: () => footerRender?.({ wide: true }) };
+  return { mod, ctx, body, calls, navCalls, getTrigger: () => registeredEl, setFooter: () => footerRender?.({ wide: true }) };
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** 打开面板 → 点「插件更新」→ 等联网回来。 */
-async function clickUpdate(h) {
+/** 打开面板 → 等静默检测联网回来，返回更新按钮元素。 */
+async function openPanel(h) {
   h.mod.apply(h.ctx);
   await sleep(200);
   h.setFooter();
-  // 面板是懒挂载：先点注册出来的入口，panel 才进 DOM。
+  // 面板是懒挂载：点注册出来的入口让 panel 进 DOM，showPanel 内会触发静默检测。
   h.getTrigger()?.click();
-  await sleep(80);
-  const btn = queryTree(h.body, '.dsh-mios-upd')[0];
-  btn?.click();
   await sleep(250);
-  return btn;
+  return queryTree(h.body, '#dsh-mios-upd')[0];
 }
 
-console.log('\n▶ 插件更新检查：走网关，不直连 registry\n');
+console.log('\n▶ 插件更新徽标：走网关，不直连 registry，点击跳插件页\n');
 
-// 1. 网关给出新版本：面板必须按它显示，且零次直连 registry
+// 1. 网关给出新版本：按钮变光晕「新版本 ↑」，零直连 registry，点击 openBundle
 {
   const h = makeHarness({ mode: 'gateway' });
-  const btn = await clickUpdate(h);
+  const btn = await openPanel(h);
   const texts = allTexts(h.body).join(' | ');
-  check('面板有「插件更新」入口', !!btn, 'button missing');
+  check('面板有「插件更新」入口按钮', !!btn, 'button missing');
   check('网关端点被请求', h.calls.some((c) => c.url.includes('/mobile/v1/plugin/latest')), JSON.stringify(h.calls));
   check('没有直连任何 registry（真机上这条必 Failed to fetch）',
     !h.calls.some((c) => /registry\.npmjs\.org|registry\.npmmirror\.com/.test(c.url)), JSON.stringify(h.calls.map((c) => c.url)));
-  check('弹窗显示发现新版本 v9.9.9', /发现新版本 v9\.9\.9/.test(texts), texts.slice(0, 200));
-  check('弹窗不再出现「更新源暂不可达」', !/更新源暂不可达/.test(texts), texts.slice(0, 200));
+  check('按钮带光晕类 has-update', btn?.classList.contains('has-update') === true, btn?.className);
+  check('按钮只显示「新版本 ↑」，不冗长写版本号', /^新版本\s*↑$/.test(allTexts(btn).join(' ').trim()), allTexts(btn).join(' '));
+  check('版本号仍留在 tooltip（悬停才出现，不占面板宽度）', /v9\.9\.9/.test(btn?.title || ''), btn?.title);
+  check('按钮 tooltip 指向插件页', /点击前往插件页更新/.test(btn?.title || ''), btn?.title);
+  check('静默检测不弹窗', !/modal-banner|发现新版本 v9\.9\.9/.test(texts), texts.slice(0, 160));
+
+  // 点击 → openBundle，不弹窗、不下载
+  btn?.click();
+  await sleep(80);
+  check('点按钮调 openBundle 打开内置插件详情页', h.navCalls[0] === 'dsh-mobile-ios', JSON.stringify(h.navCalls));
+  check('点击不触发自更新/下载', !h.calls.some((c) => c.url.includes('self-update')), JSON.stringify(h.calls.map((c) => c.url)));
 }
 
-// 2. 网关说两源都 404：判为「尚未发布」，不是「不可达」
+// 2. 网关说两源都 404：静默、按钮保持「插件更新」、不弹窗、不直连
 {
   const h = makeHarness({ mode: 'gateway-404' });
-  await clickUpdate(h);
-  const texts = allTexts(h.body).join(' | ');
-  check('全源 404 → 提示「尚未发布 / 本地开发版」', /尚未发布|本地开发版/.test(texts), texts.slice(0, 200));
-  check('全源 404 不报「不可达」', !/更新源暂不可达/.test(texts), texts.slice(0, 200));
+  const btn = await openPanel(h);
+  check('全源 404 时按钮不亮（无新版本徽标）', btn?.classList.contains('has-update') === false, btn?.className);
+  check('全源 404 不弹窗（静默）', !allTexts(h.body).join(' ').includes('更新源暂不可达'));
+  check('全源 404 不直连 registry', !h.calls.some((c) => /registry\./.test(c.url)));
 }
 
-// 3. 网关两源都连不上：显示具体源与原因，不是干巴巴一句
+// 3. 网关两源都连不上：静默，按钮保持「插件更新」，不弹窗
 {
   const h = makeHarness({ mode: 'gateway-dead' });
-  await clickUpdate(h);
-  const texts = allTexts(h.body).join(' | ');
-  check('两源失败 → 仍报不可达', /更新源暂不可达/.test(texts), texts.slice(0, 200));
-  check('不可达文案带出是哪个源失败', /registry\.npmjs\.org|Failed to fetch/.test(texts), texts.slice(0, 200));
+  const btn = await openPanel(h);
+  check('两源失败时按钮不亮', btn?.classList.contains('has-update') === false, btn?.className);
+  check('两源失败不弹窗（静默不打扰）', !allTexts(h.body).join(' ').includes('更新源暂不可达'));
 }
 
-// 4. 老网关没有该端点（404）：退回渲染进程直连，最后由「不可达」兜底——
-//    重点是别在网关 404 时直接摆烂，也别崩。
+// 4. 老网关没有该端点（404）：静默降级、按钮保持原状、不崩、不直连
 {
   const h = makeHarness({ gatewayMissing: true });
-  await clickUpdate(h);
-  const texts = allTexts(h.body).join(' | ');
-  check('老网关 404 → 仍尝试渲染进程直连', h.calls.some((c) => /registry\.npmjs\.org/.test(c.url)), JSON.stringify(h.calls.map((c) => c.url)));
-  check('老网关 404 + 直连失败 → 给出不可达提示（不空白）', /更新源暂不可达/.test(texts), texts.slice(0, 200));
+  const btn = await openPanel(h);
+  check('老网关无端点时按钮仍在', !!btn, 'button missing');
+  check('老网关 404 时按钮不亮', btn?.classList.contains('has-update') === false, btn?.className);
+  check('老网关 404 不直连 registry', !h.calls.some((c) => /registry\.npmjs\.org/.test(c.url)), JSON.stringify(h.calls.map((c) => c.url)));
 }
 
 console.log(`\n结果：${pass} 通过 / ${failures.length} 失败\n`);

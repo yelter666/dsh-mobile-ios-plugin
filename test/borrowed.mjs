@@ -173,7 +173,8 @@ console.log('\n▶ 借鉴（2026-11-18 面板 60 台事故）：installId 去重
   const file = path.join(tmpRoot, 'devices-cap.json');
   // 出码限速 5 次/分钟：测试要连出 7 个码，用递增时钟逐次越过限速窗口
   let clock = Date.now();
-  const svc = new PairingService({ log: () => {}, file, now: () => clock });
+  // 显式钉 2 台：本用例测的是「满员拒绝机制」本身，与插件端默认上限（统一 5 台）解耦。
+  const svc = new PairingService({ log: () => {}, file, now: () => clock, maxDevices: 2 });
   const tokenById = new Map();
   const pair = (installId, name) => {
     clock += 61_000; // 越过限速窗口，code createdAt/TTL 也随之前移但不影响断言

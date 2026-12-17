@@ -155,7 +155,7 @@ export async function createGateway({
     kind: { value: host.kind },
   });
 
-  // 手机连接上限由权益决定（free 2 / pro 5）。用 getter 而不是启动时取值：
+  // 手机连接上限由权益给出（统一 5 台，2026-12-17 裁定）。用 getter 而不是启动时取值：
   // 订阅在运行中变化（购买/到期）后立刻生效，不需要重启网关或重建配对服务。
   // 权益内核在下面才构造，所以这里先留引用。
   let entitlementRef = null;

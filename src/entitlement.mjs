@@ -228,7 +228,9 @@ export function createEntitlement({
   clock = () => Date.now(),
   devDevices = [],
   log = () => {},
-  // 设备配额（2026-12-02 用户裁定）：手机连接数 free 2 / pro 5。
+  // 设备配额：手机连接数统一 5 台（2026-12-17 用户裁定）。
+  // 插件端面板不再区分免费/Pro，最多支持 5 台移动端同时连接；
+  // 「一台手机能连几台电脑」由移动端按订阅自行设限，与这里的 maxPhones 无关。
   // maxPhones 是面板「已连/总数」的唯一来源；maxDesktops 为多桌面预留，
   // 当前不参与面板展示（插件只管手机连接数，保持原有语义）。
   limits: limitsOverride = null,
@@ -236,7 +238,7 @@ export function createEntitlement({
   let state = null;
   const limitsFor = (tier) => limitsOverride ?? {
     maxDesktops: tier === 'pro' ? 3 : 1,
-    maxPhones: tier === 'pro' ? 5 : 2,
+    maxPhones: 5,
   };
 
   /**

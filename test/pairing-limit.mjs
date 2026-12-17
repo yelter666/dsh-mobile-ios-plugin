@@ -64,10 +64,10 @@ const pairOnce = (svc, installId) => {
   check('上限回落不主动撤销已绑定设备', svc.listDevices().length === 3, String(svc.listDevices().length));
 }
 
-// ---- 4. 上限函数抛错时退回兜底 2，不炸 ----
+// ---- 4. 上限函数抛错时退回兜底 5，不炸（2026-12-17 兜底统一 5 台）----
 {
   const svc = new PairingService({ log: () => {}, maxDevices: () => { throw new Error('boom'); } });
-  check('权益 getter 抛错时退回兜底 2', svc.maxDevices === 2, String(svc.maxDevices));
+  check('权益 getter 抛错时退回兜底 5', svc.maxDevices === 5, String(svc.maxDevices));
 }
 
 // ---- 5. 读盘按新上限回收历史积压（升级路径） ----

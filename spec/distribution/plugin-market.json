@@ -47,6 +47,11 @@
       ],
       "releaseNotes": [
         {
+          "version": "0.6.1",
+          "date": "2026-12-17",
+          "notes": "面板「同时在线设备」上限统一放宽到 5 台；插件更新改为静默检测 + 带光晕「新版本 ↑」按钮，点击直达 DSH 官方插件页，不再弹窗自更新；面板「插件更新」按钮文案与插件说明精简，附作者邮箱 yelter@qq.com。"
+        },
+        {
           "version": "0.6.0",
           "date": "2026-12-16",
           "notes": "cloudflared 缺失时改为后台静默自动下载：优先 npmmirror 平台包（cloudflared 2026.12.0）、npmjs 次选、GitHub 兜底，sha256 校验与断点续传，面板显示小字进度、完成后自动继续出码；全部源失败才回退 Agent 安装指令，也可用 tunnel.autoDownload=false 关闭。"

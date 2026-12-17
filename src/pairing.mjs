@@ -17,12 +17,12 @@ const CODE_RATE_WINDOW_MS = 60_000;
 const LOCK_MS = 60_000;
 const TOKEN_TTL_SEC = 30 * 24 * 3600;
 // 活跃设备上限的**兜底值**（无权益结论时用）。真正的上限由权益给出：
-// free 2 台 / pro 5 台（2026-12-02 用户裁定），构造时注入 getter。
+// 统一 5 台（2026-12-17 用户裁定，插件端不分免费/Pro），构造时注入 getter。
 //
 // 2026-12-02 起满员**不再静默挤掉最旧那台**：用户在旧机上啥也没干就被踢，
 // 只会以为「怎么突然连不上了」。改为抛 5180，面板给出「解绑一台再继续」的
 // 可操作提示——换设备时先解绑是明确动作，不是后台发生的意外。
-const DEFAULT_MAX_ACTIVE_DEVICES = 2;
+const DEFAULT_MAX_ACTIVE_DEVICES = 5;
 
 const SCOPES = ['tasks.read', 'tasks.write', 'todos.answer', 'artifacts.read'];
 const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');

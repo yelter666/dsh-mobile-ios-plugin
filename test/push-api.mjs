@@ -113,24 +113,23 @@ check('配对成功拿到凭证', Boolean(token));
   client.close?.();
 }
 
-// ---- 6. 手机连接上限（免费 2 台）→ 5180 ----
+// ---- 6. 手机连接上限（统一 5 台，2026-12-17 裁定）----
+// 满员拒绝 5180 的完整状态机由 pairing-limit.mjs 单测覆盖；这里只验端到端下发的
+// 上限值与来源（配对码限速 5 次/窗，不适合在本套件里连配 6 台）。
 {
   const pair = async (installId) => {
     const c = (await httpJson({ port, method: 'POST', path: '/mobile/v1/pairing/code', body: { deviceName: installId } })).body.code;
     return httpJson({ port, method: 'POST', path: '/mobile/v1/pairing/redeem', body: { code: c, installId, deviceName: installId } });
   };
-  const second = await pair('ins_second');
-  check('第 2 台配对成功', second.status === 200, JSON.stringify(second.body));
-  const third = await pair('ins_third');
-  check('第 3 台 → 409 / 5180', third.status === 409 && third.body?.error?.code === 5180,
-    `${third.status} ${JSON.stringify(third.body?.error)}`);
-  check('5180 带回 limit=2 与 activeDevices=2',
-    third.body?.error?.limit === 2 && third.body?.error?.activeDevices === 2, JSON.stringify(third.body?.error));
-
+  // 前面已配 1 台（ins_push）；补配到 5 台（共再 4 次，合计 5 次配对码，正好不触限速）。
+  for (let i = 1; i <= 4; i += 1) {
+    const r = await pair(`ins_limit_${i}`);
+    check(`补配第 ${i + 1} 台成功`, r.status === 200, JSON.stringify(r.body));
+  }
   const summary = await httpJson({ port, path: '/mobile/v1/desktop/summary' });
-  check('summary.maxDevices=2（免费档）', summary.body?.pairing?.maxDevices === 2, String(summary.body?.pairing?.maxDevices));
+  check('summary.maxDevices=5（插件端不分免费/Pro）', summary.body?.pairing?.maxDevices === 5, String(summary.body?.pairing?.maxDevices));
   check('maxDevicesSource=entitlement', summary.body?.pairing?.maxDevicesSource === 'entitlement');
-  check('被拒后仍是 2 台（没有偷偷挤掉）', summary.body?.pairing?.devices?.length === 2,
+  check('可配到 5 台活跃（没有提前拒绝）', summary.body?.pairing?.devices?.length === 5,
     String(summary.body?.pairing?.devices?.length));
 }
 
