@@ -106,6 +106,8 @@ function makeHarness({ mode = 'gateway', gatewayMissing = false } = {}) {
     if (u.includes('/mobile/v1/plugin/latest')) {
       if (gatewayMissing) return { ok: false, status: 404, json: async () => ({ ok: false, error: { message: 'not found' } }) };
       if (mode === 'gateway') return { ok: true, json: async () => ({ ok: true, latest: '9.9.9', registry: 'https://registry.npmjs.org', attempts: [] }) };
+      // 已是最新：latest 与 summary 的当前版本（0.5.1）一致
+      if (mode === 'gateway-latest') return { ok: true, json: async () => ({ ok: true, latest: '0.5.1', registry: 'https://registry.npmjs.org', attempts: [] }) };
       if (mode === 'gateway-404') return { ok: true, json: async () => ({ ok: false, latest: null, attempts: [{ registry: 'https://registry.npmjs.org', ok: false, status: 404 }, { registry: 'https://registry.npmmirror.com', ok: false, status: 404 }] }) };
       return { ok: true, json: async () => ({ ok: false, latest: null, attempts: [{ registry: 'https://registry.npmjs.org', ok: false, error: 'Failed to fetch' }], error: 'registry.npmjs.org：Failed to fetch' }) };
     }
@@ -225,6 +227,30 @@ console.log('\n▶ 插件更新徽标：走网关，不直连 registry，点击�
   check('老网关无端点时按钮仍在', !!btn, 'button missing');
   check('老网关 404 时按钮不亮', btn?.classList.contains('has-update') === false, btn?.className);
   check('老网关 404 不直连 registry', !h.calls.some((c) => /registry\.npmjs\.org/.test(c.url)), JSON.stringify(h.calls.map((c) => c.url)));
+}
+
+// 5. 点击「插件更新」必有反馈（2026-12-17 修复「点了没反应」）
+//    已是最新版本 → 弹窗明确提示「已是最新版本」，不跳转、不直连 registry。
+{
+  const h = makeHarness({ mode: 'gateway-latest' });
+  const btn = await openPanel(h);
+  check('已是最新时按钮无光晕', btn?.classList.contains('has-update') === false, btn?.className);
+  btn?.click();
+  await sleep(250);
+  const texts = allTexts(h.body).join(' | ');
+  check('点击后弹窗提示「已是最新版本」', texts.includes('已是最新版本'), texts.slice(0, 200));
+  check('已是最新不跳转插件页', h.navCalls.length === 0, JSON.stringify(h.navCalls));
+  check('点击检查仍走网关、不直连 registry', !h.calls.some((c) => /registry\./.test(c.url)), JSON.stringify(h.calls.map((c) => c.url)));
+}
+
+// 6. 点击时网关连不上 → 也弹窗给出明确提示，不再「没反应」
+{
+  const h = makeHarness({ mode: 'gateway-dead' });
+  const btn = await openPanel(h);
+  btn?.click();
+  await sleep(250);
+  const texts = allTexts(h.body).join(' | ');
+  check('查询失败也弹窗（有可见反馈）', texts.includes('暂时无法确认最新版本'), texts.slice(0, 200));
 }
 
 console.log(`\n结果：${pass} 通过 / ${failures.length} 失败\n`);

@@ -451,6 +451,46 @@ check('安装完成后可用 useExecutable 回填新路径', prov.notConfiguredD
   check('续传落盘为完整 8192B 二进制', statSync(res.executable).size === 8192);
 }
 
+// ---- 回归（2026-12-17）：Windows/Linux 的 npm 平台包是 tgz，必须按「源」解包 ----
+// 真机事故：Win 上删掉 cloudflared 后自动准备，进度 0→100% 反复滚、越滚越慢。
+// 根因：npm 平台包是 .tgz（内含 package/<bin>），但 asset.archive=null（GitHub 是裸 exe），
+// 旧代码按 asset.archive 判解包 → tgz 当裸 exe → 大小不符 → 换源重下（多源从头下）。
+{
+  const bin = fakeBinary('pe', 4096);
+  const tgz = gzipSync(tarWith('package/cloudflared.exe', bin)); // 真实 npm 平台包形态
+  const dir = path.join(tmp, 'npm-tgz-win');
+  const srcNpm = {
+    id: 'npmmirror', kind: 'npm', archive: 'tgz', // buildSources 现在逐源标注 archive
+    url: 'https://registry.npmmirror.com/fake/-/fake.tgz',
+    size: tgz.length, sha256: sha256Hex(tgz),
+  };
+  let downloads = 0;
+  const fetchImpl = async () => {
+    downloads += 1;
+    return { ok: true, status: 200, headers: { get: () => String(tgz.length) }, arrayBuffer: async () => tgz };
+  };
+  const res = await ensureCloudflared({
+    destDir: dir, platform: 'win32', arch: 'x64',
+    asset: fakeAsset({ platform: 'win32', kind: 'pe', binSize: bin.length }),
+    sources: [srcNpm], fetchImpl, attemptsPerSource: 3, backoffMs: [0], sleepImpl: async () => {},
+  });
+  check('Win npm tgz 源一次解包成功（不换源重下）', res.installed === true && downloads === 1, `installed=${res.installed} downloads=${downloads}`);
+  check('解包后落盘为 PE 二进制（不是 tgz）', existsSync(res.executable) && sniffBinary(readHeadOf(res.executable), 'win32') === 'pe');
+  check('落盘大小 = 解包后二进制大小', statSync(res.executable).size === bin.length, `${statSync(res.executable).size} vs ${bin.length}`);
+  check('source 正确回传', res.source === 'npmmirror', String(res.source));
+
+  // 对照：源未标 archive（旧调用/老测试语义）时按 asset.archive 判，裸 payload 仍能装
+  const dir2 = path.join(tmp, 'legacy-bare');
+  const bare = fakeBinary('pe', 4096);
+  const res2 = await ensureCloudflared({
+    destDir: dir2, platform: 'win32', arch: 'x64',
+    asset: fakeAsset({ platform: 'win32', kind: 'pe', binSize: bare.length }),
+    sources: [{ id: 'legacy', kind: 'github', url: 'https://x/fake', size: bare.length, sha256: sha256Hex(bare) }],
+    fetchImpl: okFetch(bare), attemptsPerSource: 1, backoffMs: [0], sleepImpl: async () => {},
+  });
+  check('兼容：源未标 archive 时回退 asset.archive（裸 exe 照常装）', res2.installed === true);
+}
+
 console.log(`\n结果：${pass} 通过 / ${failures.length} 失败\n`);
 if (failures.length) process.exit(1);
 

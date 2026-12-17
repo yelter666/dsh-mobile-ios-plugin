@@ -1,6 +1,6 @@
 {
   "name": "dsh-mobile-ios",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "type": "module",
   "description": "iPhone/iPad 扫码连接桌面 DeepSeek Harness：会话、待办与成果物随身走，局域网/远程双通道",
   "main": "entries/plugin.mjs",

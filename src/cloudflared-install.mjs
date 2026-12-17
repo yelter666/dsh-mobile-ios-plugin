@@ -51,18 +51,22 @@ export function buildSources(asset, version = CLOUDFLARED_RELEASE) {
   const sources = [];
   if (asset.npm?.name && Number(asset.npm.size) > 0 && asset.npm.sha256) {
     const tail = `${asset.npm.name}/-/${asset.npm.name}-${version}.tgz`;
+    // 关键（2026-12-17 修复）：npm 平台包永远是 .tgz（内含 package/<bin>），
+    // 与 GitHub 源可能是裸二进制不同。必须逐源标注 archive，否则 Windows/Linux
+    // （asset.archive=null）会把 tgz 当裸 exe 校验、大小不符→换源→每源从头重下，
+    // 面板表现就是「准备进度 0→100% 反复滚、越滚越慢」。
     sources.push({
-      id: 'npmmirror', kind: 'npm', url: `https://registry.npmmirror.com/${tail}`,
+      id: 'npmmirror', kind: 'npm', archive: 'tgz', url: `https://registry.npmmirror.com/${tail}`,
       size: asset.npm.size, sha256: asset.npm.sha256,
     });
     // 同一份 tarball 的官方 registry：npmmirror 尚未同步时仍有可用的 npm 通道
     sources.push({
-      id: 'npmjs', kind: 'npm', url: `https://registry.npmjs.org/${tail}`,
+      id: 'npmjs', kind: 'npm', archive: 'tgz', url: `https://registry.npmjs.org/${tail}`,
       size: asset.npm.size, sha256: asset.npm.sha256,
     });
   }
   sources.push({
-    id: 'github', kind: 'github', url: `${RELEASE_BASE}/${asset.file}`,
+    id: 'github', kind: 'github', archive: asset.archive || null, url: `${RELEASE_BASE}/${asset.file}`,
     size: asset.size, sha256: asset.sha256,
   });
   return sources;
@@ -338,10 +342,19 @@ async function downloadToPartial({
   return { raw, archiveSize: raw.length };
 }
 
-/** 把原始包转成目标二进制并校验大小/魔数（不落目标文件）。 */
-function verifyAndExtract({ raw, asset, platform }) {
+/**
+ * 把原始包转成目标二进制并校验大小/魔数（不落目标文件）。
+ *
+ * 归档类型必须按「本次下载源」判定，不能只看 asset.archive：
+ * asset.archive 描述的是 GitHub 发布资产（Windows/Linux 是裸 exe、macOS 是 tgz），
+ * 而 npm 平台包无论哪个平台都是 tgz。若统一按 asset.archive 判，Windows/Linux 的
+ * npm 源（tgz）会被当裸二进制 → 大小/魔数校验必挂 → 换源重下（2026-12-17 实测 bug）。
+ * 兼容：源未带 archive 字段时回退到 asset.archive，保持旧调用/测试语义。
+ */
+function verifyAndExtract({ raw, asset, platform, source }) {
   let bin = raw;
-  if (asset.archive === 'tgz') {
+  const archive = source && 'archive' in source ? source.archive : asset.archive;
+  if (archive === 'tgz') {
     try {
       bin = extractTgzEntry(raw, asset.bin);
     } catch (err) {
@@ -438,7 +451,7 @@ export async function ensureCloudflared({
           source, partialPath, metaPath, asset, fetchImpl, signal, onProgress,
         });
         onPhase?.('verifying', { source: source.id, attempt });
-        const bin = verifyAndExtract({ raw, asset, platform });
+        const bin = verifyAndExtract({ raw, asset, platform, source });
         try {
           writeFileSync(writingPath, bin, { mode: 0o700 });
           renameSync(writingPath, target);
