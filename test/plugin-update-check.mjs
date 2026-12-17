@@ -43,6 +43,7 @@ function makeEl(tag = 'div') {
     remove() { this._removed = true; const i = (this._parent?.children || []).indexOf(this); if (i >= 0) this._parent.children.splice(i, 1); },
     setAttribute(k, v) { this[k] = v; },
     getAttribute(k) { return this[k] || ''; },
+    removeAttribute(k) { delete this[k]; },
     select() { this._selected = true; }, focus() { this._focused = true; },
     setSelectionRange(a, b) { this._range = [a, b]; },
     addEventListener(ev, fn) { (this.listeners[ev] ||= []).push(fn); },
@@ -84,8 +85,9 @@ function allTexts(root, out = []) {
  *   gateway-404  网关说所有源都 404（尚未发布）
  *   gateway-dead 网关说两源都连不上
  */
-function makeHarness({ mode = 'gateway', gatewayMissing = false } = {}) {
+function makeHarness({ mode = 'gateway', gatewayMissing = false, navAtApply = true } = {}) {
   const body = makeEl('body');
+  const openWindowCalls = [];
   const documentStub = {
     body, head: makeEl('head'), documentElement: makeEl('html'),
     createElement: (t) => makeEl(t),
@@ -119,7 +121,8 @@ function makeHarness({ mode = 'gateway', gatewayMissing = false } = {}) {
   };
 
   const sandbox = {
-    window: { matchMedia: () => ({ matches: false }), __ModuleLoader__: { load(mod) { captured.mod = mod; } } },
+    window: { matchMedia: () => ({ matches: false }), open: (url) => openWindowCalls.push(url),
+      __ModuleLoader__: { load(mod) { captured.mod = mod; } } },
     document: documentStub,
     navigator: { clipboard: { writeText: async () => {} } },
     console: { log() {}, warn() {}, error() {}, debug() {} },
@@ -153,8 +156,10 @@ function makeHarness({ mode = 'gateway', gatewayMissing = false } = {}) {
   let registeredEl = null;
   const navCalls = [];
   const pluginNavigation = { openBundle: (id) => navCalls.push(id) };
+  let navExposed = navAtApply; // false = 模拟 apply 时宿主尚未注入导航服务（真机根因）
   const ctx = {
-    get: (name) => name === 'pluginNavigation' ? pluginNavigation : null,
+    get: (name) => name === 'pluginNavigation' ? (navExposed ? pluginNavigation : null) : null,
+    exposeNav: () => { navExposed = true; },
     slots: {
       inject: (name, fn) => { footerRender = fn; return () => {}; },
       register: (cfg, renderFn) => {
@@ -163,7 +168,8 @@ function makeHarness({ mode = 'gateway', gatewayMissing = false } = {}) {
       },
     },
   };
-  return { mod, ctx, body, calls, navCalls, getTrigger: () => registeredEl, setFooter: () => footerRender?.({ wide: true }) };
+  return { mod, ctx, body, calls, navCalls, openWindowCalls,
+    getTrigger: () => registeredEl, setFooter: () => footerRender?.({ wide: true }) };
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -192,14 +198,16 @@ console.log('\n▶ 插件更新徽标：走网关，不直连 registry，点击�
     !h.calls.some((c) => /registry\.npmjs\.org|registry\.npmmirror\.com/.test(c.url)), JSON.stringify(h.calls.map((c) => c.url)));
   check('按钮带光晕类 has-update', btn?.classList.contains('has-update') === true, btn?.className);
   check('按钮只显示「新版本 ↑」，不冗长写版本号', /^新版本\s*↑$/.test(allTexts(btn).join(' ').trim()), allTexts(btn).join(' '));
-  check('版本号仍留在 tooltip（悬停才出现，不占面板宽度）', /v9\.9\.9/.test(btn?.title || ''), btn?.title);
-  check('按钮 tooltip 指向插件页', /点击前往插件页更新/.test(btn?.title || ''), btn?.title);
+  check('版本号仍留在 tooltip（data-tip 即时气泡，不占面板宽度）', /v9\.9\.9/.test(btn?.['data-tip'] || ''), btn?.['data-tip']);
+  check('按钮 tooltip 指向插件页', /点击前往插件页更新/.test(btn?.['data-tip'] || ''), btn?.['data-tip']);
+  check('即时 tooltip 不用原生 title（原生要悬停 2-3 秒）', !btn?.title, String(btn?.title));
   check('静默检测不弹窗', !/modal-banner|发现新版本 v9\.9\.9/.test(texts), texts.slice(0, 160));
 
-  // 点击 → openBundle，不弹窗、不下载
+  // 点击 → openBundle，不弹窗、不下载、不跳官网
   btn?.click();
   await sleep(80);
   check('点按钮调 openBundle 打开内置插件详情页', h.navCalls[0] === 'dsh-mobile-ios', JSON.stringify(h.navCalls));
+  check('点击不跳官网', h.openWindowCalls.length === 0, JSON.stringify(h.openWindowCalls));
   check('点击不触发自更新/下载', !h.calls.some((c) => c.url.includes('self-update')), JSON.stringify(h.calls.map((c) => c.url)));
 }
 
@@ -251,6 +259,29 @@ console.log('\n▶ 插件更新徽标：走网关，不直连 registry，点击�
   await sleep(250);
   const texts = allTexts(h.body).join(' | ');
   check('查询失败也弹窗（有可见反馈）', texts.includes('暂时无法确认最新版本'), texts.slice(0, 200));
+}
+
+// 7. 【根因回归】apply 时宿主尚未注入 pluginNavigation，点击时才可用 → 必须命中 openBundle
+//    旧实现在 apply 时缓存 pluginNav=null，点击误判「拿不到」→ 跳官网（错误页面）。
+{
+  const h = makeHarness({ mode: 'gateway', navAtApply: false });
+  const btn = await openPanel(h); // apply 时 get('pluginNavigation') 返回 null
+  h.ctx.exposeNav();              // 点击前宿主才注入（真机时序）
+  btn?.click();
+  await sleep(80);
+  check('apply 时无导航、点击时才注入 → 仍命中 openBundle', h.navCalls[0] === 'dsh-mobile-ios', JSON.stringify(h.navCalls));
+  check('此场景不跳官网', h.openWindowCalls.length === 0, JSON.stringify(h.openWindowCalls));
+}
+
+// 8. 【不跳官网】始终拿不到宿主导航服务时，弹窗给手动路径，绝不 window.open 官网
+{
+  const h = makeHarness({ mode: 'gateway', navAtApply: false });
+  const btn = await openPanel(h);
+  btn?.click();
+  await sleep(150);
+  const texts = allTexts(h.body).join(' | ');
+  check('拿不到导航时弹窗给出左侧插件页路径', /左侧.*插件.*dsh-mobile-ios/.test(texts), texts.slice(0, 240));
+  check('拿不到导航时绝不跳官网', h.openWindowCalls.length === 0, JSON.stringify(h.openWindowCalls));
 }
 
 console.log(`\n结果：${pass} 通过 / ${failures.length} 失败\n`);

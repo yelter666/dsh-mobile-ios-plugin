@@ -12,8 +12,15 @@ const OP_CLOSE = 0x8;
 const OP_PING = 0x9;
 const OP_PONG = 0xa;
 const SUBPROTOCOL = 'dsh.v1';
-const TICKET_TTL_MS = 30_000;
-const HELLO_TIMEOUT_MS = 5_000;
+// 一次性票据有效期。30s 对局域网够用，但经 Cloudflare 固定地址隧道时
+// 「取票 → 升级请求到达网关」这一段可能就要十几到二十秒（跨境链路抖动），
+// 票据在途中过期会让 iOS 表现为「握手被拒/连不上」，所以放宽到 90s。
+// 一次性语义不变：consume 仍取出即删，只是「未使用」的窗口更宽容。
+export const TICKET_TTL_MS = 90_000;
+// 等待客户端 hello 的时限。原先 5s 是按局域网 RTT 定的；经隧道的健康连接
+// hello 帧也可能晚到十几秒，5s 会把它们判成「握手超时」——客户端看到 reject
+// 后只能断开重连，用户感受就是远程连不上、多切几次才碰巧连上。放宽到 25s。
+export const HELLO_TIMEOUT_MS = 25_000;
 
 const acceptKey = (key) => crypto.createHash('sha1').update(key + GUID).digest('base64');
 
@@ -145,7 +152,10 @@ function parseSubprotocols(header = '') {
     .filter(Boolean);
 }
 
-export function attachWebSocket(server, { core, pairing, tickets, log = () => {}, hostAllow = () => true, gateRemote = null, push = null }) {
+export function attachWebSocket(
+  server,
+  { core, pairing, tickets, log = () => {}, hostAllow = () => true, gateRemote = null, push = null, helloTimeoutMs = HELLO_TIMEOUT_MS }
+) {
   const connections = new Set();
   let handshakes = 0;
   let rejects = 0;
@@ -153,6 +163,9 @@ export function attachWebSocket(server, { core, pairing, tickets, log = () => {}
   server.on('upgrade', (req, socket, head) => {
     const deny = (status, code, message) => {
       rejects += 1;
+      // 拒绝也要留痕：之前这里静默 return，票据过期/地址不信任在日志里完全看不见，
+      // 只能看到客户端一遍遍重连，排查时抓瞎。
+      log(`ws    deny ${status} ${code} (${message}) host=${String(req.headers.host || '-')}`);
       const body = JSON.stringify({ code, message });
       const phrase = status === 401 ? 'Unauthorized'
         : status === 403 ? 'Forbidden'
@@ -318,8 +331,11 @@ export function attachWebSocket(server, { core, pairing, tickets, log = () => {}
     );
 
     helloTimer = setTimeout(() => {
-      if (!session.ready) rejectAndClose(fail(4004, '握手超时'));
-    }, HELLO_TIMEOUT_MS);
+      // 必须用「可重试」的码（4007）而不是 4004：客户端把 4004 当协议不兼容
+      // 的致命错误（停掉实时通道、提示更新主机端），隧道路径下一次迟到就会
+      // 变成永久掉线。4007 归类为暂时故障，客户端自动退避重连。
+      if (!session.ready) rejectAndClose(fail(4007, '握手超时'));
+    }, helloTimeoutMs);
 
     if (head?.length) parser.push(head);
     socket.on('data', (chunk) => {

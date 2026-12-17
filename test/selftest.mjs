@@ -188,7 +188,7 @@ try {
 check('无票据/无 Bearer 升级 → 401', upgraded?.status === 401, String(upgraded?.status || upgraded?.message));
 
 const ticketRes = await httpJson({ port, method: 'POST', path: '/mobile/v1/ws-ticket', token });
-check('ws-ticket 下发 30s 一次性票据', ticketRes.status === 201 && Boolean(ticketRes.body.ticket));
+check('ws-ticket 下发 90s 一次性票据', ticketRes.status === 201 && Boolean(ticketRes.body.ticket) && ticketRes.body.expiresInSec === 90);
 
 const client = await connect({ port, protocols: ['dsh.v1', `ticket.${ticketRes.body.ticket}`] });
 check('子协议协商回 dsh.v1', client.protocol === 'dsh.v1', String(client.protocol));
